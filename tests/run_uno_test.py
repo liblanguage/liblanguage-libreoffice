@@ -225,9 +225,9 @@ def test_component(ctx):
     check(line_color(en_by_id["IT_IS"]) == 0xFF0000, "English typo color")
     print("English doProofreading OK (%d errors)" % len(en_by_id))
 
-    # liblanguage now includes synthetic Morfologik spelling rules by default;
-    # Writer's Hunspell spell checker already covers spelling, so they must not
-    # leak into the proofreader results.
+    # liblanguage 0.2.0's synthetic Morfologik spelling rules are skipped via
+    # CheckOptions(include_spelling=False); Writer's Hunspell covers spelling,
+    # so no spelling rule may appear in the proofreader results.
     for spell_locale, spell_text in (
         (Locale("en", "US", ""), "This is a wonderfull test with speling errors."),
         (Locale("es", "ES", ""), "Este es un parrafo con un error de ortografia."),
@@ -237,7 +237,7 @@ def test_component(ctx):
         spell_ids = [e.aRuleIdentifier for e in spell_res.aErrors]
         check(all(not rid.startswith("MORFOLOGIK_RULE_") for rid in spell_ids),
               "bundled spelling rule leaked: %r" % spell_ids)
-    print("bundled Morfologik spelling rules filtered OK")
+    print("bundled spelling rules skipped via CheckOptions OK")
 
     # Field/footnote markers from aProperties are in UTF-16 units; errors
     # spanning them must be dropped while unrelated errors stay.

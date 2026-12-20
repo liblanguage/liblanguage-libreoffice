@@ -13,8 +13,9 @@ is compiled into liblanguage: currently English, Spanish, Galician, Italian,
 Danish and Slovak).  Errors are coloured via the LineColor property (red for
 spelling/diacritics, blue for typography/punctuation, orange for grammar) and
 errors overlapping field/footnote markers passed in aProperties are skipped.
-The synthetic Morfologik spelling rules (MORFOLOGIK_RULE_*) are filtered out
-because Writer already spell-checks with Hunspell.
+The check uses liblanguage's CheckOptions(include_spelling=False,
+max_suggestions=10): Writer already spell-checks with Hunspell, so the
+synthetic spelling rule is neither run nor returned.
 
 Environment:
     LIBLANGUAGE_LO_LOG=/path/to/file  append debug/exception logs to a file.
@@ -96,13 +97,6 @@ MAX_SUGGESTIONS = 10      # same cap as LibreOffice's built-in LanguageTool chec
 CACHE_SIZE = 200          # cached parses (paragraph text -> matches)
 PROOFREADING_MARKUP = 2   # com.sun.star.text.TextMarkupType.PROOFREADING
 
-# liblanguage's synthetic Morfologik spelling rules (MORFOLOGIK_RULE_ES,
-# MORFOLOGIK_RULE_EN_US) run inside ll_check() alongside grammar rules.
-# Writer already spell-checks through Hunspell (including the user's personal
-# dictionaries), so returning these from the proofreader would duplicate
-# underlines/context menus; keep the proofreader focused on grammar.
-_SYNTHETIC_SPELLING_PREFIX = "MORFOLOGIK_RULE_"
-
 # Proofreading underline colors (RGB int32, TextMarkupDescriptor LineColor).
 # Same palette as LibreOffice's built-in LanguageToolGrammarChecker.
 _COLOR_MISSPELLING = 0xFF0000  # red: spelling, diacritics, confusions
@@ -121,6 +115,7 @@ _lock = threading.RLock()
 _engine = None
 _loaded_languages = set()
 _match_cache: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()
+_check_options = None
 
 
 def _log(message):
@@ -169,6 +164,15 @@ def _get_engine(code):
     return _engine
 
 
+def _get_check_options():
+    """Engine options: skip the bundled speller (Writer uses Hunspell) and cap suggestions."""
+    global _check_options
+    if _check_options is None:
+        _check_options = _ll.CheckOptions(
+            include_spelling=False, max_suggestions=MAX_SUGGESTIONS)
+    return _check_options
+
+
 def _check_matches(code, text):
     """Run liblanguage on *text*; results are cached by (code, text)."""
     key = (code, text)
@@ -178,10 +182,7 @@ def _check_matches(code, text):
             _match_cache.move_to_end(key)
             return cached
         engine = _get_engine(code)
-        matches = tuple(
-            match for match in engine.check(text, code)
-            if not (match.rule_id or "").startswith(_SYNTHETIC_SPELLING_PREFIX)
-        )
+        matches = tuple(engine.check(text, code, _get_check_options()))
         _match_cache[key] = matches
         if len(_match_cache) > CACHE_SIZE:
             _match_cache.popitem(last=False)

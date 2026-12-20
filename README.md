@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.3.5, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.3.6, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -30,10 +30,12 @@ Python 3.14 / `libreoffice-pyuno`).
 - **Field and footnote awareness:** errors spanning marks in
   `FieldPositions`/`FootnotePositions` are skipped so suggestions cannot
   modify fields or footnote anchors.
-- **No duplicate spelling:** liblanguage's synthetic Morfologik spelling rules
-  (`MORFOLOGIK_RULE_ES`, `MORFOLOGIK_RULE_EN_US`) are filtered out. Writer
-  already spell-checks with Hunspell (including the user's personal
-  dictionaries), so the proofreader reports grammar and typography only.
+- **No duplicate spelling:** Writer already spell-checks with Hunspell
+  (including the user's personal dictionaries). The extension calls
+  liblanguage with `CheckOptions(include_spelling=False, max_suggestions=10)`,
+  so the synthetic spelling rule is **skipped entirely** (no speller cost) and
+  only grammar/typography results are returned. liblanguage 0.2.0 also adds a
+  public speller API, available for a future `XSpellChecker` integration.
 - **Session rule ignoring:** `ignoreRule()` and `resetIgnoreRules()` are
   supported.
 - **Lazy, shared engine and LRU cache:** one native engine is shared across
@@ -51,7 +53,7 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.3.5) |
+| `extension/description.xml` | Extension metadata (v0.3.6) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the sibling `liblanguage` tree |
@@ -84,7 +86,8 @@ with a UNO socket, and verifies:
 - component metadata, 44 advertised locales and `hasLocale()`;
 - direct proofreading in all six languages, including suggestions and colours,
   UTF-16 offsets with emoji, and `ignoreRule`/`resetIgnoreRules`;
-- filtering of `MORFOLOGIK_RULE_*` spelling rules;
+- skipping the synthetic spelling rule via
+  `CheckOptions(include_spelling=False)` (no spelling errors returned);
 - `FieldPositions`/`FootnotePositions` handling, including a real Writer
   document with a page-number field;
 - service-manager discovery/configuration for all supported languages;
@@ -118,18 +121,18 @@ menu and the native grammar dialog.
 - **No persistent options yet:** there is no options dialog or persistent
   rule/category configuration; `ignoreRule` state lasts for the session.
 - **English performance:** English is still the heaviest language (5,572
-  rules plus OpenNLP models), though liblanguage's latest fast-regex/matcher
-  work brought it to roughly 0.56 s lazy load, ~9 ms for a 20-character
-  sentence, ~16.5 ms for a 73-character sentence and ~130 ms for a
-  592-character paragraph (8 sentences). The whole paragraph is still checked
-  at once (same approach as LibreOffice's built-in LanguageTool checker), and
-  the cache only helps when the same text is checked again. See
-  `docs/design.md` for the benchmark and options.
-- **Spelling cost:** filtering synthetic spelling rules avoids duplicate
-  underlines, but the speller still runs inside `ll_check()` and its cost is
-  still paid. Using liblanguage's speller in LibreOffice would require an
-  `XSpellChecker` implementation; avoiding its cost would need a C API option
-  to skip the synthetic rule.
+  rules plus OpenNLP models), though liblanguage's fast-regex/matcher work and
+  first-token/POS rule index brought it to roughly 0.55 s lazy load, ~5.7 ms
+  for a 20-character sentence, ~11 ms for a 73-character sentence and ~88 ms
+  for a 592-character paragraph (8 sentences, `include_spelling=False`). The
+  whole paragraph is still checked at once (same approach as LibreOffice's
+  built-in LanguageTool checker), and the cache only helps when the same text
+  is checked again. See `docs/design.md` for the benchmark and options.
+- **Spelling integration:** the extension uses `include_spelling=False`, so
+  liblanguage's speller is not used and Writer continues to spell-check with
+  Hunspell. liblanguage 0.2.0 now exposes a public speller for Spanish and
+  English (`ll_engine_get_speller`, word/ignore/prohibit mutations); an
+  `XSpellChecker` integration is possible future work but not implemented.
 - **Field/footnote markers:** LibreOffice only reports the start position of
   fields and footnotes, not their expanded length. Errors crossing a marker are
   skipped, but an error entirely inside expanded field text could still pass.

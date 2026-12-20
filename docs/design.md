@@ -5,8 +5,9 @@ into Writer, the data mapping decisions, implementation alternatives,
 measured performance, known limitations and next steps.
 
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
-x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.1.0
-with its Python binding `bindings/python/liblanguage.py`. Extension **v0.3.5**.
+x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
+(ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
+Extension **v0.3.6**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -254,37 +255,62 @@ LibreOffice only reports the start position, not the expanded length of the
 field; an error entirely inside expanded field text could still be reported.
 `SortedTextId` and `DocumentElementsCount` are currently unused.
 
-### 2.7 Synthetic spelling rules filtered out
+### 2.7 Synthetic spelling rules and liblanguage 0.2.0 options
 
-Recent liblanguage adds a synthetic spelling rule to `ll_check()` for Spanish
+liblanguage adds a synthetic spelling rule to `ll_check()` for Spanish
 (`MORFOLOGIK_RULE_ES`) and English (`MORFOLOGIK_RULE_EN_US`), category `TYPOS`,
 type `misspelling`, with suggestions (run-on/split, case conversion,
 replacement pairs, etc.).
 
-The extension **filters out** matches whose `rule_id` starts with
-`MORFOLOGIK_RULE_` before converting them into UNO errors:
+The extension calls the engine with
+`CheckOptions(include_spelling=False, max_suggestions=10)`:
 
 - Writer already spell-checks with Hunspell and has access to the user's
   personal dictionaries; returning liblanguage spelling errors from the
   proofreader would duplicate underlines and context-menu suggestions, and
   `isSpellChecker()` remains `false`.
-- The filter is output-only: the speller still runs inside `ll_check()` and
-  its cost is still paid. To use liblanguage's speller in LibreOffice, the
-  right integration is an `XSpellChecker` implementation; to avoid the cost,
-  the C API would need an option to omit the synthetic spelling rule when
-  checking grammar.
+- `include_spelling=False` tells the C API to **skip the synthetic rule
+  entirely** (not just filter its results), so the speller cost is not paid.
+  Measured on a 46-char misspelled Spanish sentence: ~69.5 ms by default vs
+  ~2.8 ms with `include_spelling=False`; English 51 chars: ~54 ms vs ~9.4 ms.
+- `max_suggestions=10` enforces Writer's suggestion cap in the engine itself.
+- liblanguage 0.2.0 also exposes a public speller for Spanish and English
+  (`ll_engine_get_speller`, `ll_speller_check/suggest`, add/remove
+  word/ignore/prohibit lists). A future `XSpellChecker` integration could use
+  it; this extension does not implement `XSpellChecker` yet.
 
-### 2.8 Latest liblanguage English engine
+### 2.8 liblanguage 0.2.0 API additions
+
+ABI version 1 adds `struct_size`/`abi_version` validation on the public
+structs (`ll_check_options_init()`, `LL_CHECK_OPTIONS_INIT`) and a wider API:
+
+- options: rule/category include and exclude lists, `include_spelling`,
+  `max_suggestions`, `max_text_bytes`, cancellation callback;
+- entry points: `ll_check_text` (explicit length), `ll_check_sentence`,
+  `ll_check_sentence_text`;
+- introspection: supported/loaded languages, rules and categories
+  (`ll_supported_language_info`, `ll_engine_language_info`,
+  `ll_engine_rule_count/info/find_rule`, `ll_engine_category_count/info`);
+- richer `ll_match` fields: `category_name` and `rule_url`;
+- public speller handles (`ll_engine_get_speller`).
+
+The extension currently uses only `include_spelling=False` and
+`max_suggestions=10` (plus the existing check/load calls). Introspection and
+rule/category filters unblock a future options UI without C API changes.
+`ll_check` also uses the new first-token/POS rule index internally.
+
+### 2.9 Latest liblanguage English engine
 
 The English pack is now a complete engine: its own tokenizer/tagger, native
 OpenNLP tokenizer/POS/chunker models, `EnglishHybridDisambiguator`, synthesizer
 extensions and filters. It contains **5,572 rules** and passes **21,351**
 conformance examples. `data/en` is ~25 MB including OpenNLP models and AvsAn
-data (Apache-2.0 licenses included in the data directory). With the latest
-regex/matcher optimisations, loading English takes roughly 0.56 s and checks
-run at ~9 ms for a 20-char sentence, ~16.5 ms for 73 chars and ~130 ms for a
-592-char paragraph (see benchmarks below); still slower than Italian, Danish
-or Slovak, but fast enough for interactive use.
+data (Apache-2.0 licenses included in the data directory). With fast regexes,
+matcher optimisations, the rule index and `include_spelling=False`, loading
+English takes roughly 0.55 s and checks run at ~5.7 ms for a 20-char sentence,
+~11 ms for 73 chars and ~88 ms for a 592-char paragraph (see benchmarks
+below); still heavier than Italian, Danish or Slovak, but fast enough for
+interactive use.
 
 ## 3. Implementation alternatives
 
@@ -350,8 +376,9 @@ a private headless `soffice` with a UNO socket, and checks:
   - English: `IT_IS` on `Its` → `It's` (red).
 - **UTF-16 conversion:** an error after an emoji (`Hola 😀 Capitulo 3.`)
   starts at UTF-16 offset 8.
-- **Spelling filter:** texts with misspellings produce no
-  `MORFOLOGIK_RULE_*` errors, while grammar errors still appear.
+- **Spelling skip:** texts with misspellings produce no spelling errors
+  because the proofreader passes `include_spelling=False`, while grammar
+  errors still appear.
 - **Field/footnote markers:** synthetic `FieldPositions`/`FootnotePositions`
   filter overlapping errors only; a real Writer document with a page-number
   field keeps normal text errors and respects the marker.
@@ -370,28 +397,31 @@ Expected final output: `ALL TESTS PASSED`.
 
 Direct liblanguage benchmark (Python binding, median of 10 calls after warm-up,
 this machine, without the extension cache) with the latest fast-regex/matcher
-optimisations:
+and rule-index optimisations:
 
 | Operation | Time |
 |---|---:|
-| Load `es` / `en` | ~229 ms / ~556 ms |
-| Load `gl` / `it` / `da` / `sk` | ~33 / 8 / 7 / 12 ms |
-| `es`, 162-char example (6 errors) | ~15.9 ms |
-| `es`, 53-char sentence (3 errors) | ~7.3 ms |
-| `en`, 20-char sentence (1 error) | ~8.9 ms |
-| `en`, 73 chars, correct | ~16.5 ms |
-| `en`, 592 chars (8 sentences) | ~130.5 ms |
-| `gl` 21 / `it` 38 / `da` 42 / `sk` 24 chars | ~1.5 / 0.1 / 0.1 / 0.2 ms |
+| Load `es` / `en` | ~228 ms / ~554 ms |
+| Load `gl` / `it` / `da` / `sk` | ~33 / 7 / 7 / 12 ms |
+| `es`, 162-char example (6 errors) | ~10.7 ms |
+| `es`, 53-char sentence (3 errors) | ~4.7 ms |
+| `es`, 46 chars with spelling errors (default → `include_spelling=False`) | ~69.5 ms → ~2.8 ms |
+| `en`, 20-char sentence (1 error) | ~5.7 ms |
+| `en`, 73 chars, correct | ~11.2 ms |
+| `en`, 592 chars (8 sentences) | ~88.4 ms |
+| `en`, 51 chars with spelling errors (default → `include_spelling=False`) | ~54.0 ms → ~9.4 ms |
+| `gl` 21 / `it` 38 / `da` 42 / `sk` 24 chars | ~1.5 / <0.1 / 0.1 / 0.2 ms |
 
-Full conformance in Release now takes ~5.6 s for Spanish (previously ~13 s)
-and ~24 s for English (previously ~1.5 min). The first call into the component
-also includes lazy language loading and initial regex compilation. Spanish and
-English load speller dictionaries even though their synthetic spelling results
-are filtered; English additionally has 5,572 rules and OpenNLP models, so it
-remains the heaviest language. All instances share one engine and a
-200-paragraph LRU cache; loading is lazy so opening *Writing Aids* does not pay
-the cost. An `RLock` serialises checks/loading (the C engine is thread-safe
-after loading, but loading must not run concurrently with `ll_check`).
+Conformance in Release is roughly ~5–6 s for Spanish and ~24–27 s for English.
+The first call into the component also includes lazy language loading and
+initial regex compilation. The extension passes `include_spelling=False` and
+`max_suggestions=10`, so the synthetic speller does not run and no output
+filtering is needed. English still has 5,572 rules and OpenNLP models, making
+it the heaviest language, though checks are now interactive. All instances
+share one engine and a 200-paragraph LRU cache; loading is lazy so opening
+*Writing Aids* does not pay the cost. An `RLock` serialises checks/loading (the
+C engine is thread-safe after loading, but loading must not run concurrently
+with `ll_check`).
 
 ## 5. Limitations and roadmap
 
@@ -404,10 +434,12 @@ Known limitations:
    paragraph, so this is much less urgent; sentence-by-sentence checking (using
    `nSuggestedBehindEndOfSentencePosition`) remains a candidate for very long
    paragraphs or further responsiveness improvements.
-2. **Speller cost and integration:** filtering `MORFOLOGIK_RULE_*` prevents
-   duplicate Hunspell underlines but still pays the speller cost; separating
-   the speller (`XSpellChecker` or a C API switch to skip synthetic rules)
-   would address both using liblanguage's speller and performance.
+2. **Spelling integration:** the extension sets `include_spelling=False`, so
+   liblanguage's speller is not run and Writer continues to spell-check with
+   Hunspell. liblanguage 0.2.0 now exposes a public speller for Spanish and
+   English (checks, suggestions, add/ignore/prohibit words); using it in
+   LibreOffice would mean implementing `XSpellChecker`, which is optional
+   future work rather than a performance limitation.
 3. **Persistent options:** no options dialog or persistent configuration for
    enabling/disabling rules or categories, or for rules with `default="off"`
    (excluded by default). `ignoreRule` is session-only. A future options page
@@ -435,8 +467,9 @@ Suggested next steps:
 
 1. Improve English responsiveness: sentence-by-sentence checking or paragraph
    size strategy; benchmark inside Writer.
-2. Add persistent options/rule filtering (possibly with a small liblanguage API
-   to list rules and categories).
+2. Add persistent options/rule filtering. liblanguage 0.2.0 already provides
+   language/rule/category introspection and include/exclude rule and category
+   options, so an options UI can be built on top without further C API work.
 3. Add platform builds, CI, license and release metadata.
 4. Evaluate a native C++ UNO component if Python/UNO provider requirements or
    performance become blockers.
