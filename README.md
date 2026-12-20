@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.3.8, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.3.9, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -47,8 +47,10 @@ Python 3.14 / `libreoffice-pyuno`).
   so the synthetic spelling rule is **skipped entirely** (no speller cost) and
   only grammar/typography results are returned. liblanguage 0.2.0 also adds a
   public speller API, available for a future `XSpellChecker` integration.
-- **Session rule ignoring:** `ignoreRule()` and `resetIgnoreRules()` are
-  supported.
+- **Persistent ignored rules:** `ignoreRule()` and `resetIgnoreRules()` are
+  supported and persisted per language/global in
+  `<user config>/liblanguage_ignored_rules.json`; the native *Ignore rule*
+  action survives Writer restarts.
 - **Lazy, shared engine and LRU cache:** one native engine is shared across
   component instances; language packs are loaded on first use and up to 200
   parsed paragraphs are cached.
@@ -64,12 +66,14 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.3.8) |
+| `extension/description.xml` | Extension metadata (v0.3.9) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the sibling `liblanguage` tree |
 | `tests/run_uno_test.py` | Headless end-to-end test with an isolated LibreOffice profile |
 | `docs/design.md` | Design notes, LibreOffice integration details, benchmarks and roadmap |
+| `LICENSE` | Extension source license (LGPL-2.1-or-later) |
+| `THIRD_PARTY_NOTICES.md` | Upstream component/data licenses and notices |
 
 ## Requirements
 
@@ -94,15 +98,18 @@ python3 tests/run_uno_test.py
 native library (current `build/liblanguage.so`), builds one
 `language.llpack` bundle per loadable language with `ll-data bundle` (stored
 uncompressed inside the ZIP; the `.oxt` ZIP itself provides compression), and
-writes `dist/liblanguage-libreoffice.oxt`. Upstream license/notice files are
-kept beside each bundle. The test installs that `.oxt` into a
+writes `dist/liblanguage-libreoffice.oxt`. Before bundling, it verifies each
+`data/<lang>/manifest.json` with `scripts/lt_data.py verify` when available,
+and it places `LICENSE`, `LICENSE-liblanguage.txt` and
+`THIRD_PARTY_NOTICES.md` at the extension root. Upstream license/notice files
+are kept beside each bundle. The test installs that `.oxt` into a
 temporary LibreOffice profile, starts a private headless `soffice` instance
 with a UNO socket, and verifies:
 
 - component metadata, 44 advertised locales and `hasLocale()`;
 - direct proofreading in all six languages, including suggestions and colours,
   UTF-16 offsets with emoji, sentence boundaries, mixed-language sentences and
-  `ignoreRule`/`resetIgnoreRules`;
+  `ignoreRule`/`resetIgnoreRules` (persisted across component instances);
 - skipping the synthetic spelling rule via
   `CheckOptions(include_spelling=False)` (no spelling errors returned);
 - `FieldPositions`/`FootnotePositions` handling, including a real Writer
@@ -135,8 +142,9 @@ menu and the native grammar dialog.
   `build/liblanguage.so`. Windows/macOS need platform-specific native
   libraries and packaging; Flatpak/Snap require verifying the Python UNO
   provider and bundled native library.
-- **No persistent options yet:** there is no options dialog or persistent
-  rule/category configuration; `ignoreRule` state lasts for the session.
+- **No options UI yet:** ignored rules persist (`ignoreRule` state is saved),
+  but there is no dialog for enabling/disabling rules or categories, or for
+  rules with `default="off"` (liblanguage API supports it; UI pending).
 - **English performance:** English is still the heaviest language (5,572
   rules plus OpenNLP models), though liblanguage's fast-regex/matcher work and
   first-token/POS rule index brought it to roughly 0.55 s lazy load, ~5.7 ms
@@ -154,9 +162,9 @@ menu and the native grammar dialog.
 - **Field/footnote markers:** LibreOffice only reports the start position of
   fields and footnotes, not their expanded length. Errors crossing a marker are
   skipped, but an error entirely inside expanded field text could still pass.
-- **License:** extension code is intended to be LGPL-2.1-or-later; a `LICENSE`
-  file and third-party notices still need to be added to the repository before
-  publication. Bundled upstream data keeps its own licenses (LanguageTool /
+- **License:** extension code is LGPL-2.1-or-later; `LICENSE`,
+  `LICENSE-liblanguage.txt` and `THIRD_PARTY_NOTICES.md` are included in the
+  `.oxt`. Bundled upstream data keeps its own licenses (LanguageTool /
   pos-dict LGPL-2.1-or-later; OpenNLP and AvsAn data Apache-2.0).
 
 ## Documentation

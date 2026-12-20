@@ -25,6 +25,7 @@ Environment:
 from __future__ import annotations
 
 import bisect
+import json
 import os
 import sys
 import threading
@@ -100,6 +101,7 @@ _LOCALES = tuple(
 MAX_SUGGESTIONS = 10      # same cap as LibreOffice's built-in LanguageTool checker
 CACHE_SIZE = 200          # cached sentence parses (code, sentence) -> matches
 PROOFREADING_MARKUP = 2   # com.sun.star.text.TextMarkupType.PROOFREADING
+STATE_FILENAME = "liblanguage_ignored_rules.json"
 
 # Proofreading underline colors (RGB int32, TextMarkupDescriptor LineColor).
 # Same palette as LibreOffice's built-in LanguageToolGrammarChecker.
@@ -165,7 +167,78 @@ def _get_engine(code):
     if code not in _loaded_languages:
         _engine.load_language(code)
         _loaded_languages.add(code)
+        try:
+            for diagnostic in _engine.diagnostics(code):
+                _log("liblanguage %s diagnostic: %s" % (code, diagnostic))
+        except Exception:
+            _log("diagnostics failed for %r:\n%s" % (code, traceback.format_exc()))
     return _engine
+
+
+def _state_file_path(ctx):
+    """Return the per-user ignored-rules state file path, or None."""
+    try:
+        path_settings = ctx.ServiceManager.createInstanceWithContext(
+            "com.sun.star.util.PathSettings", ctx)
+        user_config_url = path_settings.UserConfig
+        if user_config_url:
+            base = uno.fileUrlToSystemPath(user_config_url)
+            return os.path.join(base, STATE_FILENAME)
+    except Exception:
+        _log("cannot resolve user config path:\n" + traceback.format_exc())
+    return None
+
+
+def _load_ignored_state(path):
+    """Load {global, by-language} ignored rule sets from *path*."""
+    if not path or not os.path.isfile(path):
+        return set(), {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            return set(), {}
+        global_rules = {str(rule) for rule in data.get("global", []) if rule}
+        by_language = {}
+        languages = data.get("languages", {})
+        if isinstance(languages, dict):
+            for language, rules in languages.items():
+                if not isinstance(rules, list):
+                    continue
+                cleaned = {str(rule) for rule in rules if rule}
+                if cleaned:
+                    by_language[str(language).lower()] = cleaned
+        return global_rules, by_language
+    except Exception:
+        _log("failed to load ignored rules from %r:\n%s" % (
+            path, traceback.format_exc()))
+        return set(), {}
+
+
+def _save_ignored_state(path, global_rules, by_language):
+    if not path:
+        return
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        payload = {
+            "version": 1,
+            "global": sorted(global_rules),
+            "languages": {
+                language: sorted(rules)
+                for language, rules in sorted(by_language.items())
+                if rules
+            },
+        }
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temporary, path)
+    except Exception:
+        _log("failed to save ignored rules to %r:\n%s" % (
+            path, traceback.format_exc()))
 
 
 def _get_check_options():
@@ -305,8 +378,9 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
         # LibreOffice passes extra constructor arguments when instantiating an
         # XProofreader service; swallowing them prevents UNO stack corruption.
         self.ctx = ctx
-        self._ignored_global = set()
-        self._ignored_by_language = {}
+        self._state_path = _state_file_path(ctx)
+        self._ignored_global, self._ignored_by_language = _load_ignored_state(
+            self._state_path)
 
     # --- XServiceInfo -----------------------------------------------------
     def getImplementationName(self):
@@ -405,11 +479,15 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
                 self._ignored_by_language.setdefault(language, set())
             target.add(rid)
             target.add(base_id)
+            _save_ignored_state(
+                self._state_path, self._ignored_global, self._ignored_by_language)
 
     def resetIgnoreRules(self):
         with _lock:
             self._ignored_global.clear()
             self._ignored_by_language.clear()
+            _save_ignored_state(
+                self._state_path, self._ignored_global, self._ignored_by_language)
 
     def _ignored_for(self, locale):
         language = (getattr(locale, "Language", "") or "").lower()

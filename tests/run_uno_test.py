@@ -314,11 +314,19 @@ def test_component(ctx):
         "doc-1", text, Locale("es", "ES", ""), 0, utf16_len(text), ())
     check("MAYUSCULAS_INICIO_FRASE" not in
           [e.aRuleIdentifier for e in ignored_res.aErrors], "ignoreRule failed")
-    proofreader.resetIgnoreRules()
-    restored_res = proofreader.doProofreading(
+    proofreader2 = smgr.createInstanceWithContext(IMPL_NAME, ctx)
+    persisted_res = proofreader2.doProofreading(
         "doc-1", text, Locale("es", "ES", ""), 0, utf16_len(text), ())
-    check(len(restored_res.aErrors) == len(errors), "resetIgnoreRules failed")
-    print("ignoreRule / resetIgnoreRules OK")
+    check("MAYUSCULAS_INICIO_FRASE" not in
+          [e.aRuleIdentifier for e in persisted_res.aErrors],
+          "ignored rule did not persist across component instances")
+    proofreader.resetIgnoreRules()
+    proofreader3 = smgr.createInstanceWithContext(IMPL_NAME, ctx)
+    restored_res = proofreader3.doProofreading(
+        "doc-1", text, Locale("es", "ES", ""), 0, utf16_len(text), ())
+    check(len(restored_res.aErrors) == len(errors),
+          "resetIgnoreRules did not persist")
+    print("ignoreRule / resetIgnoreRules OK (persisted across instances)")
 
 
 def test_service_manager(ctx):

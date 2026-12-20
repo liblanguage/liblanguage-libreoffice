@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.3.8**.
+Extension **v0.3.9**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -230,10 +230,16 @@ for the whole paragraph, like LibreOffice's built-in LanguageTool checker):
   deduplicated and case-adjusted).
 - `ignoreRule(rid, locale)` stores the id and its base id in a per-language set
   (or a global set when `locale.Language` is empty). Filtering happens while
-  building errors. `resetIgnoreRules()` clears both sets. LibreOffice treats
-  ignore rules as service/session state; this extension does not persist them.
+  building errors. `resetIgnoreRules()` clears both sets. The sets are loaded
+  in the component constructor and saved atomically after each change to
+  `<PathSettings.UserConfig>/liblanguage_ignored_rules.json`
+  (`{"version":1,"global":[...],"languages":{...}}`), so the native *Ignore
+  rule* action survives Writer restarts; save/load failures are logged and do
+  not break proofreading.
 - The cache stores raw liblanguage matches, so changing ignored rules does not
   invalidate the cache; filtering is applied when errors are built.
+- liblanguage load diagnostics (`Engine.diagnostics`) are appended to the
+  optional log configured with `LIBLANGUAGE_LO_LOG`.
 
 ### 2.5 Underline colours
 
@@ -351,7 +357,8 @@ interactive use.
   (`.dll`) and macOS (`.dylib`) require platform builds and platform metadata
   in `description.xml`/manifest. The Python code and binding are portable.
 - Data packs and bundles: `tools/build_oxt.py` probes the compiled library
-  with `ll_engine_load_language`, then runs
+  with `ll_engine_load_language`, verifies `data/<lang>/manifest.json` with
+  `scripts/lt_data.py verify` when present, then runs
   `build/ll-data bundle <data-dir> <out>/language.llpack` for each loadable
   language (compiled grammar/disambiguation packs, dictionaries, OpenNLP
   models, SRX, wordlists, license files and an auto-generated `manifest.json`
@@ -359,8 +366,10 @@ interactive use.
   inside the `.oxt` because the `.oxt` itself is a deflate ZIP; this avoids
   double compression and loads faster. Upstream `LICENSE-*`/`NOTICE-*` files
   are also copied next to each bundle so they are visible in the extracted
-  extension. If `ll-data` (or optional zlib) is unavailable, the build falls
-  back to copying the raw language directory.
+  extension. The build places `LICENSE` (extension code, LGPL-2.1-or-later),
+  `LICENSE-liblanguage.txt` and `THIRD_PARTY_NOTICES.md` at the extension root.
+  If `ll-data` (or optional zlib) is unavailable, the build falls back to
+  copying the raw language directory.
 
   | Pack | Raw data | Stored `.llpack` | Notes |
   |---|---:|---:|---|
@@ -410,8 +419,9 @@ a private headless `soffice` with a UNO socket, and checks:
 - **Field/footnote markers:** synthetic `FieldPositions`/`FootnotePositions`
   filter overlapping errors only; a real Writer document with a page-number
   field keeps normal text errors and respects the marker.
-- **Session rules:** `ignoreRule` removes a rule; `resetIgnoreRules` restores
-  it.
+- **Ignored rules:** `ignoreRule` removes a rule; `resetIgnoreRules` restores
+  it; both persist in `liblanguage_ignored_rules.json` and are visible to a
+  newly instantiated component.
 - **Bundles and tests:** the build packages every language as a
   `language.llpack` bundle (compiled rule packs, dictionaries, models, SRX,
   wordlists, licenses, manifest); tests load all six languages from those
@@ -468,12 +478,12 @@ Known limitations:
    English (checks, suggestions, add/ignore/prohibit words); using it in
    LibreOffice would mean implementing `XSpellChecker`, which is optional
    future work rather than a performance limitation.
-2. **Persistent options:** no options dialog or persistent configuration for
+2. **Options UI:** ignored rules now persist, but there is no dialog for
    enabling/disabling rules or categories, or for rules with `default="off"`
-   (excluded by default). `ignoreRule` is session-only. A future options page
-   could follow the Lightproof/Grammalecte pattern (`OptionsDialog.xcs/.xcu` +
+   (excluded by default). A future options page could follow the
+   Lightproof/Grammalecte pattern (`OptionsDialog.xcs/.xcu` +
    `XContainerWindowEventHandler`) or a per-user JSON file, mapping to
-   `CheckOptions(rules=...)` / `ignoreRule`.
+   `CheckOptions(rules=...)` / `ignoreRule` using liblanguage introspection.
 3. **Field/footnote granularity:** only marker start positions are available,
    not expanded field lengths.
 4. **Unused proofreading properties:** `LineType` (underline style),
@@ -481,9 +491,10 @@ Known limitations:
    `isSpellChecker` are not used.
 5. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
    binaries, no Flatpak/Snap verification, no CI, no release/update metadata.
-   The extension code is intended to be LGPL-2.1-or-later (`LICENSE` and
-   notice files still to be added); upstream data licenses (LGPL-2.1-or-later,
-   Apache-2.0) must be preserved.
+   The extension code is LGPL-2.1-or-later (`LICENSE` and
+   `THIRD_PARTY_NOTICES.md` are included in the repository and `.oxt`);
+   upstream data licenses (LGPL-2.1-or-later, Apache-2.0) are preserved in
+   each bundle and beside each bundle.
 6. **Visual GUI verification:** headless tests validate real Writer
    processing, colours as properties, sentence-ranged proofreading and the
    native proofreading paths; a manual GUI smoke test (underlines/colours,
@@ -495,9 +506,8 @@ Suggested next steps:
 1. Add persistent options/rule filtering. liblanguage 0.2.0 already provides
    language/rule/category introspection and include/exclude rule and category
    options, so an options UI can be built on top without further C API work.
-2. Add platform builds, CI, license/notices and release metadata; optionally
-   split the single-file `.llpack` language bundles into separate downloadable
-   packages.
+2. Add platform builds, CI and release metadata; optionally split the
+   single-file `.llpack` language bundles into separate downloadable packages.
 3. Evaluate a native C++ UNO component if Python/UNO provider requirements or
    performance become blockers.
 4. Manual GUI smoke test and profile inside Writer; optionally use

@@ -77,6 +77,20 @@ def library_can_load(library_path: Path, code: str, data_dir: Path) -> bool:
         lib.ll_engine_free(engine)
 
 
+def verify_data_manifest(liblanguage_root: Path, code: str, data_dir: Path) -> None:
+    """Verify data/<code>/manifest.json when liblanguage's manifest tool exists."""
+    manifest = data_dir / "manifest.json"
+    script = liblanguage_root / "scripts/lt_data.py"
+    if not manifest.is_file() or not script.is_file():
+        return
+    result = subprocess.run(
+        [sys.executable, str(script), "verify", str(data_dir)],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise SystemExit(f"data manifest verification failed for {code!r}: {detail}")
+
+
 def discover_language_dirs(library_path: Path, data_root: Path) -> list[str]:
     """Return data packs actually loadable by the compiled liblanguage.
 
@@ -171,10 +185,22 @@ def stage(liblanguage_root: Path, stage_dir: Path) -> None:
         )
     shutil.copy2(native, stage_dir / "liblanguage_native.so")
 
+    # Licensing / third-party notices at the extension root.
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        root_file = ROOT / name
+        if not root_file.is_file():
+            raise SystemExit(f"missing {root_file}")
+        shutil.copy2(root_file, stage_dir / name)
+    liblanguage_license = liblanguage_root / "LICENSE"
+    if liblanguage_license.is_file():
+        shutil.copy2(liblanguage_license, stage_dir / "LICENSE-liblanguage.txt")
+
     data_root = liblanguage_root / "data"
     data_dirs = discover_language_dirs(native, data_root)
     if not data_dirs:
         raise SystemExit(f"no usable language packs found under {data_root}")
+    for code in data_dirs:
+        verify_data_manifest(liblanguage_root, code, data_root / code)
     data_dst = stage_dir / "data"
     data_dst.mkdir()
     for lang in data_dirs:
