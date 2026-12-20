@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""End-to-end test for the liblanguage LibreOffice extension (headless UNO).
+
+Builds nothing by itself: run tools/build_oxt.py first.  The test installs the
+.oxt into an isolated temporary LibreOffice profile, launches a private
+headless soffice instance with a UNO socket, and verifies:
+
+1. the Python UNO component can be instantiated directly and reports the
+   expected metadata/locales;
+2. doProofreading returns liblanguage matches with correct UTF-16 offsets
+   (including after a non-BMP emoji), suggestions, LineColor properties and
+   ignoreRule/resetIgnoreRules in English, Spanish, Galician, Italian, Danish
+   and Slovak;
+3. synthetic Morfologik spelling rules and errors crossing field/footnote
+   markers are filtered;
+4. the language service manager sees the proofreader and selects it for all
+   supported languages;
+5. Writer's ProofreadingIterator (XFlatParagraph from real Writer documents)
+   receives errors from the component, synchronously and via
+   startProofreading, including a document with a page-number field.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import uno
+from com.sun.star.beans import PropertyValue
+from com.sun.star.lang import Locale
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_OXT = ROOT / "dist" / "liblanguage-libreoffice.oxt"
+IMPL_NAME = "org.liblanguage.LibreOfficeProofreader"
+SERVICE_NAME = "com.sun.star.linguistic2.Proofreader"
+PROOFREADING = 2
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def prop(name, value):
+    pv = PropertyValue()
+    pv.Name = name
+    pv.Value = value
+    return pv
+
+
+def connect(port, timeout=30.0):
+    local = uno.getComponentContext()
+    resolver = local.ServiceManager.createInstanceWithContext(
+        "com.sun.star.bridge.UnoUrlResolver", local)
+    deadline = time.time() + timeout
+    last_error = None
+    while time.time() < deadline:
+        try:
+            return resolver.resolve(
+                "uno:socket,host=127.0.0.1,port=%d;urp;StarOffice.ComponentContext" % port)
+        except Exception as exc:  # connection not ready yet
+            last_error = exc
+            time.sleep(0.2)
+    raise RuntimeError("could not connect to soffice: %s" % last_error)
+
+
+def utf16_len(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def slice_utf16(text, start, length):
+    raw = text.encode("utf-16-le")
+    return raw[start * 2:(start + length) * 2].decode("utf-16-le")
+
+
+def line_color(error):
+    for property_value in error.aProperties:
+        if property_value.Name == "LineColor":
+            return int(property_value.Value)
+    return None
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def test_component(ctx):
+    smgr = ctx.ServiceManager
+    proofreader = smgr.createInstanceWithContext(IMPL_NAME, ctx)
+    check(proofreader is not None, "component was not instantiated")
+    check(proofreader.getImplementationName() == IMPL_NAME, "implementation name")
+    check(proofreader.getSupportedServiceNames() == (SERVICE_NAME,),
+          "supported service names")
+    check(proofreader.getServiceDisplayName(Locale("es", "ES", "")) == "liblanguage",
+          "service display name")
+    check(proofreader.isSpellChecker() is False, "isSpellChecker must be False")
+    check(proofreader.hasLocale(Locale("es", "MX", "")), "es-MX supported")
+    check(proofreader.hasLocale(Locale("gl", "ES", "")), "gl-ES supported")
+    check(proofreader.hasLocale(Locale("it", "IT", "")), "it-IT supported")
+    check(proofreader.hasLocale(Locale("da", "DK", "")), "da-DK supported")
+    check(proofreader.hasLocale(Locale("sk", "SK", "")), "sk-SK supported")
+    check(proofreader.hasLocale(Locale("en", "US", "")), "en-US supported")
+    check(not proofreader.hasLocale(Locale("xx", "XX", "")), "xx-XX unsupported")
+    locales = {(l.Language, l.Country) for l in proofreader.getLocales()}
+    for expected in (("es", ""), ("es", "ES"), ("gl", "ES"), ("it", ""), ("it", "IT"),
+                     ("da", ""), ("da", "DK"), ("sk", ""), ("sk", "SK"),
+                     ("en", ""), ("en", "US"), ("en", "GB")):
+        check(expected in locales, "advertised locales missing %r: %r" % (expected, locales))
+    print("component metadata and locales OK (%d locales)" % len(locales))
+
+    text = "LA semana pasada no vino. El niño Capitulo 3 es malo."
+    res = proofreader.doProofreading(
+        "doc-1", text, Locale("es", "ES", ""), 0, utf16_len(text), ())
+    check(res.aDocumentIdentifier == "doc-1", "document id")
+    check(res.aText == text, "aText")
+    check(res.nStartOfSentencePosition == 0, "start of sentence")
+    check(res.nBehindEndOfSentencePosition == utf16_len(text), "behind end")
+    check(res.nStartOfNextSentencePosition == utf16_len(text), "next sentence")
+    errors = list(res.aErrors)
+    rules = [e.aRuleIdentifier for e in errors]
+    check("MAYUSCULAS_INICIO_FRASE" in rules, "missing MAYUSCULAS rule: %r" % rules)
+    check("DIACRITICS_01" in rules, "missing DIACRITICS rule: %r" % rules)
+    for error in errors:
+        check(error.nErrorType == PROOFREADING, "error type")
+        check(line_color(error) is not None, "missing LineColor property")
+        fragment = slice_utf16(text, error.nErrorStart, error.nErrorLength)
+        print("  es error %-26s %r -> %r" % (
+            error.aRuleIdentifier, fragment, list(error.aSuggestions)))
+        if error.aRuleIdentifier == "MAYUSCULAS_INICIO_FRASE":
+            check(fragment == "LA", "LA span")
+            check(list(error.aSuggestions) == ["La"], "LA suggestion")
+            check(error.nErrorStart == 0 and error.nErrorLength == 2, "LA offsets")
+            check(line_color(error) == 0x0000FF, "typography color")
+        if error.aRuleIdentifier == "DIACRITICS_01":
+            check(fragment == "Capitulo", "Capitulo span")
+            check("Capítulo" in error.aSuggestions, "Capítulo suggestion")
+            check(line_color(error) == 0xFF0000, "misspelling color")
+    print("Spanish doProofreading OK (%d errors)" % len(errors))
+
+    # Non-BMP character before the error: UTF-8 bytes and UTF-16 units differ.
+    emoji_text = "Hola 😀 Capitulo 3."
+    emoji_res = proofreader.doProofreading(
+        "doc-emoji", emoji_text, Locale("es", "ES", ""), 0,
+        utf16_len(emoji_text), ())
+    emoji_errors = [e for e in emoji_res.aErrors
+                    if e.aRuleIdentifier.startswith("DIACRITICS_01")]
+    check(emoji_errors, "no diacritics error after emoji")
+    expected_start = utf16_len(emoji_text[:emoji_text.index("Capitulo")])
+    error = emoji_errors[0]
+    check(error.nErrorStart == expected_start,
+          "emoji offset: got %d, want %d" % (error.nErrorStart, expected_start))
+    check(slice_utf16(emoji_text, error.nErrorStart, error.nErrorLength) == "Capitulo",
+          "emoji span")
+    print("UTF-16 offset mapping with emoji OK (start=%d)" % error.nErrorStart)
+
+    gl_text = "Os can está no prado."
+    gl_res = proofreader.doProofreading(
+        "doc-gl", gl_text, Locale("gl", "ES", ""), 0, utf16_len(gl_text), ())
+    gl_errors = list(gl_res.aErrors)
+    gl_by_id = {e.aRuleIdentifier: e for e in gl_errors}
+    check("GENERAL_NUMBER_AGREEMENT_ERRORS" in gl_by_id,
+          "no Galician agreement error: %r" % list(gl_by_id))
+    agreement = gl_by_id["GENERAL_NUMBER_AGREEMENT_ERRORS"]
+    check(slice_utf16(gl_text, agreement.nErrorStart, agreement.nErrorLength)
+          == "Os can", "Galician span")
+    print("Galician doProofreading OK (%d errors)" % len(gl_errors))
+
+    it_text = "Questo libro è più migliore di quello."
+    it_res = proofreader.doProofreading(
+        "doc-it", it_text, Locale("it", "IT", ""), 0, utf16_len(it_text), ())
+    it_errors = [e for e in it_res.aErrors if e.aRuleIdentifier == "ST_01_003"]
+    check(it_errors, "no Italian ST_01_003 error")
+    check(slice_utf16(it_text, it_errors[0].nErrorStart, it_errors[0].nErrorLength)
+          == "più migliore", "Italian span")
+    check(list(it_errors[0].aSuggestions) == ["migliore"], "Italian suggestion")
+    check(line_color(it_errors[0]) == 0xD16820, "Italian grammar color")
+    print("Italian doProofreading OK (%d errors)" % len(it_errors))
+
+    da_text = "Det er tilsidst blevet en standart for os."
+    da_res = proofreader.doProofreading(
+        "doc-da", da_text, Locale("da", "DK", ""), 0, utf16_len(da_text), ())
+    da_by_id = {e.aRuleIdentifier: e for e in da_res.aErrors}
+    check("tilsidst" in da_by_id, "missing Danish tilsidst: %r" % list(da_by_id))
+    check("standart_standard" in da_by_id, "missing Danish standart_standard")
+    check(slice_utf16(da_text, da_by_id["tilsidst"].nErrorStart,
+                      da_by_id["tilsidst"].nErrorLength) == "tilsidst",
+          "Danish tilsidst span")
+    check(list(da_by_id["tilsidst"].aSuggestions) == ["til sidst"],
+          "Danish tilsidst suggestion")
+    check(slice_utf16(da_text, da_by_id["standart_standard"].nErrorStart,
+                      da_by_id["standart_standard"].nErrorLength) == "standart",
+          "Danish standart span")
+    check(list(da_by_id["standart_standard"].aSuggestions) == ["standard"],
+          "Danish standart suggestion")
+    print("Danish doProofreading OK (%d errors)" % len(da_by_id))
+
+    sk_text = "Nevedel, koho dom kúpil."
+    sk_res = proofreader.doProofreading(
+        "doc-sk", sk_text, Locale("sk", "SK", ""), 0, utf16_len(sk_text), ())
+    sk_by_id = {e.aRuleIdentifier: e for e in sk_res.aErrors}
+    check("KOHO_CI" in sk_by_id, "missing Slovak KOHO_CI: %r" % list(sk_by_id))
+    check(slice_utf16(sk_text, sk_by_id["KOHO_CI"].nErrorStart,
+                      sk_by_id["KOHO_CI"].nErrorLength) == "koho dom",
+          "Slovak KOHO_CI span")
+    check(list(sk_by_id["KOHO_CI"].aSuggestions) == ["čí dom"], "Slovak suggestion")
+    print("Slovak doProofreading OK (%d errors)" % len(sk_by_id))
+
+    en_text = "Its a beautiful day."
+    en_res = proofreader.doProofreading(
+        "doc-en", en_text, Locale("en", "US", ""), 0, utf16_len(en_text), ())
+    en_by_id = {e.aRuleIdentifier: e for e in en_res.aErrors}
+    check("IT_IS" in en_by_id, "missing English IT_IS: %r" % list(en_by_id))
+    check(slice_utf16(en_text, en_by_id["IT_IS"].nErrorStart,
+                      en_by_id["IT_IS"].nErrorLength) == "Its", "English IT_IS span")
+    check(list(en_by_id["IT_IS"].aSuggestions) == ["It's"], "English IT_IS suggestion")
+    check(line_color(en_by_id["IT_IS"]) == 0xFF0000, "English typo color")
+    print("English doProofreading OK (%d errors)" % len(en_by_id))
+
+    # liblanguage now includes synthetic Morfologik spelling rules by default;
+    # Writer's Hunspell spell checker already covers spelling, so they must not
+    # leak into the proofreader results.
+    for spell_locale, spell_text in (
+        (Locale("en", "US", ""), "This is a wonderfull test with speling errors."),
+        (Locale("es", "ES", ""), "Este es un parrafo con un error de ortografia."),
+    ):
+        spell_res = proofreader.doProofreading(
+            "doc-spelling", spell_text, spell_locale, 0, utf16_len(spell_text), ())
+        spell_ids = [e.aRuleIdentifier for e in spell_res.aErrors]
+        check(all(not rid.startswith("MORFOLOGIK_RULE_") for rid in spell_ids),
+              "bundled spelling rule leaked: %r" % spell_ids)
+    print("bundled Morfologik spelling rules filtered OK")
+
+    # Field/footnote markers from aProperties are in UTF-16 units; errors
+    # spanning them must be dropped while unrelated errors stay.
+    field_prop = PropertyValue()
+    field_prop.Name = "FieldPositions"
+    field_prop.Value = uno.Any("[]long", (0,))
+    field_res = proofreader.doProofreading(
+        "doc-field", text, Locale("es", "ES", ""), 0, utf16_len(text), (field_prop,))
+    field_ids = [e.aRuleIdentifier for e in field_res.aErrors]
+    check("MAYUSCULAS_INICIO_FRASE" not in field_ids, "field marker not respected")
+    check("DIACRITICS_01" in field_ids, "unrelated error dropped by field marker")
+
+    cap_start = utf16_len(text[:text.index("Capitulo")])
+    footnote_prop = PropertyValue()
+    footnote_prop.Name = "FootnotePositions"
+    footnote_prop.Value = uno.Any("[]long", (cap_start,))
+    footnote_res = proofreader.doProofreading(
+        "doc-footnote", text, Locale("es", "ES", ""), 0, utf16_len(text), (footnote_prop,))
+    footnote_ids = [e.aRuleIdentifier for e in footnote_res.aErrors]
+    check("DIACRITICS_01" not in footnote_ids, "footnote marker not respected")
+    check("MAYUSCULAS_INICIO_FRASE" in footnote_ids,
+          "unrelated error dropped by footnote marker")
+    print("field/footnote marker filtering OK")
+
+    # Session-only rule ignoring.
+    proofreader.ignoreRule("MAYUSCULAS_INICIO_FRASE", Locale("es", "ES", ""))
+    ignored_res = proofreader.doProofreading(
+        "doc-1", text, Locale("es", "ES", ""), 0, utf16_len(text), ())
+    check("MAYUSCULAS_INICIO_FRASE" not in
+          [e.aRuleIdentifier for e in ignored_res.aErrors], "ignoreRule failed")
+    proofreader.resetIgnoreRules()
+    restored_res = proofreader.doProofreading(
+        "doc-1", text, Locale("es", "ES", ""), 0, utf16_len(text), ())
+    check(len(restored_res.aErrors) == len(errors), "resetIgnoreRules failed")
+    print("ignoreRule / resetIgnoreRules OK")
+
+
+def test_service_manager(ctx):
+    smgr = ctx.ServiceManager
+    lsm = smgr.createInstanceWithContext(
+        "com.sun.star.linguistic2.LinguServiceManager", ctx)
+    available = list(lsm.getAvailableServices(SERVICE_NAME, Locale("", "", "")))
+    check(IMPL_NAME in available, "proofreader not listed in available services: %r" % available)
+    print("available proofreaders:", available)
+    for locale in (Locale("es", "ES", ""), Locale("es", "MX", ""), Locale("es", "", ""),
+                   Locale("gl", "ES", ""), Locale("gl", "", ""),
+                   Locale("it", "IT", ""), Locale("it", "", ""),
+                   Locale("da", "DK", ""), Locale("da", "", ""),
+                   Locale("sk", "SK", ""), Locale("sk", "", ""),
+                   Locale("en", "US", ""), Locale("en", "GB", ""), Locale("en", "", "")):
+        configured = list(lsm.getConfiguredServices(SERVICE_NAME, locale))
+        check(IMPL_NAME in configured,
+              "not configured for %s-%s: %r" % (locale.Language, locale.Country, configured))
+    print("configured for all supported language locales OK")
+
+
+def test_writer(ctx):
+    smgr = ctx.ServiceManager
+    desktop = smgr.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
+    proofreading_iterator = smgr.createInstanceWithContext(
+        "com.sun.star.linguistic2.ProofreadingIterator", ctx)
+
+    def load_writer_doc():
+        return desktop.loadComponentFromURL(
+            "private:factory/swriter", "_blank", 0, (prop("Hidden", True),))
+
+    doc = load_writer_doc()
+    try:
+        text = doc.getText()
+        sample = "LA semana pasada no vino. El niño Capitulo 3 es malo."
+        text.setString(sample)
+        cursor = text.createTextCursor()
+        cursor.gotoEnd(True)
+        cursor.CharLocale = Locale("es", "ES", "")
+
+        iterator = doc.getFlatParagraphIterator(PROOFREADING, True)
+        paragraph = iterator.getFirstPara()
+        ptext = paragraph.getText()
+        check(ptext == sample, "flat paragraph text: %r" % ptext)
+        check(paragraph.getPrimaryLanguageOfText(0, len(ptext)).Language == "es",
+              "paragraph language")
+
+        result = proofreading_iterator.checkSentenceAtPosition(
+            doc, paragraph, ptext, Locale("es", "ES", ""), 0, len(ptext), 0)
+        errors = list(result.aErrors)
+        check(len(errors) == 3, "expected 3 Writer errors, got %d" % len(errors))
+        check([e.aRuleIdentifier for e in errors][0] == "MAYUSCULAS_INICIO_FRASE",
+              "Writer error rule order")
+        print("Writer checkSentenceAtPosition OK (%d errors)" % len(errors))
+
+        check(not paragraph.isChecked(PROOFREADING), "paragraph unexpectedly checked")
+        proofreading_iterator.startProofreading(doc, doc)
+        for _ in range(100):
+            if not proofreading_iterator.isProofreading(doc):
+                break
+            time.sleep(0.05)
+        check(paragraph.isChecked(PROOFREADING),
+              "startProofreading did not mark the paragraph as checked")
+        print("Writer startProofreading OK")
+    finally:
+        doc.close(True)
+
+    def writer_errors(sample, locale, build_document=None):
+        doc = load_writer_doc()
+        try:
+            text = doc.getText()
+            if build_document is not None:
+                cursor = text.createTextCursor()
+                build_document(doc, text, cursor)
+            else:
+                text.setString(sample)
+                cursor = text.createTextCursor()
+            cursor.gotoEnd(True)
+            cursor.CharLocale = locale
+            iterator = doc.getFlatParagraphIterator(PROOFREADING, True)
+            paragraph = iterator.getFirstPara()
+            ptext = paragraph.getText()
+            if sample is not None:
+                check(ptext == sample, "flat paragraph text: %r" % ptext)
+            field_positions = list(paragraph.getPropertyValue("FieldPositions") or ())
+            result = proofreading_iterator.checkSentenceAtPosition(
+                doc, paragraph, ptext, locale, 0, len(ptext), 0)
+            return list(result.aErrors), ptext, field_positions
+        finally:
+            doc.close(True)
+
+    for locale, sample, expected_rule in (
+        (Locale("it", "IT", ""), "Questo libro è più migliore di quello.", "ST_01_003"),
+        (Locale("da", "DK", ""), "Det er tilsidst blevet en standart for os.",
+         "standart_standard"),
+        (Locale("sk", "SK", ""), "Nevedel, koho dom kúpil.", "KOHO_CI"),
+        (Locale("en", "US", ""), "Its a beautiful day.", "IT_IS"),
+    ):
+        errors, _, _ = writer_errors(sample, locale)
+        rules = [e.aRuleIdentifier for e in errors]
+        check(expected_rule in rules, "Writer %s-%s: %r missing in %r" % (
+            locale.Language, locale.Country, expected_rule, rules))
+        print("Writer checkSentenceAtPosition %s-%s OK (%d errors)" % (
+            locale.Language, locale.Country, len(errors)))
+
+    # Real Writer field: FieldPositions reaches the proofreader and no error
+    # may span the field marker.
+    def build_field_document(doc, text, cursor):
+        text.setString("")
+        text.insertString(cursor, "LA semana pasada ", False)
+        field = doc.createInstance("com.sun.star.text.textfield.PageNumber")
+        text.insertTextContent(cursor, field, False)
+        text.insertString(cursor, " Capitulo 3 es malo.", False)
+
+    errors, ptext, field_positions = writer_errors(
+        None, Locale("es", "ES", ""), build_field_document)
+    check(field_positions, "Writer returned no FieldPositions: %r" % ptext)
+    rules = [e.aRuleIdentifier for e in errors]
+    check(any(rule.startswith("DIACRITICS_01") for rule in rules),
+          "Capitulo error missing with field: %r" % rules)
+    for error in errors:
+        for position in field_positions:
+            check(not (error.nErrorStart <= position < error.nErrorStart + error.nErrorLength),
+                  "error overlaps field marker at %d" % position)
+    print("Writer field paragraph OK (FieldPositions=%r, %d errors)" % (
+        field_positions, len(errors)))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--oxt", type=Path, default=DEFAULT_OXT)
+    parser.add_argument("--keep-profile", action="store_true")
+    args = parser.parse_args(argv)
+    oxt = args.oxt.resolve()
+    if not oxt.is_file():
+        print("missing %s; run tools/build_oxt.py first" % oxt, file=sys.stderr)
+        return 2
+
+    profile = Path(tempfile.mkdtemp(prefix="lllo-profile-"))
+    profile_url = "file://" + str(profile)
+    soffice_log = profile / "soffice.log"
+    unopkg_log = profile / "unopkg.log"
+    proc = None
+    desktop = None
+    try:
+        cmd = ["unopkg", "-env:UserInstallation=" + profile_url, "add",
+               "--log-file", str(unopkg_log), str(oxt)]
+        subprocess.run(cmd, check=True)
+        port = free_port()
+        env = os.environ.copy()
+        env.setdefault("LIBLANGUAGE_LO_LOG", str(profile / "extension.log"))
+        with open(soffice_log, "wb") as log:
+            proc = subprocess.Popen([
+                "soffice", "--headless", "--invisible", "--nologo", "--nodefault",
+                "--norestore", "--nofirststartwizard",
+                "-env:UserInstallation=" + profile_url,
+                "--accept=socket,host=127.0.0.1,port=%d;urp;" % port,
+            ], stdout=log, stderr=subprocess.STDOUT, env=env)
+        ctx = connect(port)
+        test_component(ctx)
+        test_service_manager(ctx)
+        test_writer(ctx)
+        desktop = ctx.ServiceManager.createInstanceWithContext(
+            "com.sun.star.frame.Desktop", ctx)
+        print("ALL TESTS PASSED")
+        return 0
+    except Exception:
+        print("--- soffice log ---", file=sys.stderr)
+        if soffice_log.exists():
+            print(soffice_log.read_text(errors="replace")[-4000:], file=sys.stderr)
+        ext_log = profile / "extension.log"
+        if ext_log.exists():
+            print("--- extension log ---", file=sys.stderr)
+            print(ext_log.read_text(errors="replace")[-4000:], file=sys.stderr)
+        raise
+    finally:
+        try:
+            if proc is not None and desktop is not None:
+                desktop.terminate()
+        except Exception:
+            pass
+        if proc is not None:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    proc.kill()
+        if not args.keep_profile:
+            shutil.rmtree(profile, ignore_errors=True)
+        else:
+            print("kept profile:", profile)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

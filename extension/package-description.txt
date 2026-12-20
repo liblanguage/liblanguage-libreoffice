@@ -1,0 +1,2 @@
+liblanguage Grammar Checker
+Grammar checker for English, Spanish, Galician, Italian, Danish and Slovak backed by the native liblanguage C library. Colors underline by category and skips field/footnote markers.

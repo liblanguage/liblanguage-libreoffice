@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<description xmlns="http://openoffice.org/extensions/description/2006"
+             xmlns:l="http://libreoffice.org/extensions/description/2011"
+             xmlns:xlink="http://www.w3.org/1999/xlink">
+    <identifier value="org.liblanguage.libreoffice"/>
+    <version value="0.3.4"/>
+    <display-name>
+        <name lang="en">liblanguage Grammar Checker</name>
+        <name lang="es">Corrector gramatical liblanguage</name>
+    </display-name>
+    <dependencies>
+        <l:LibreOffice-minimal-version value="7.0" l:name="LibreOffice 7.0"/>
+    </dependencies>
+    <publisher>
+        <name lang="en">liblanguage</name>
+    </publisher>
+</description>

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Package the liblanguage LibreOffice extension into an .oxt file.
+
+Collects the UNO component, its configuration, the Python ctypes binding, the
+native shared library and the language data from the sibling liblanguage
+checkout, then writes a ZIP archive understood by unopkg / Extension Manager.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXTENSION_DIR = ROOT / "extension"
+
+# Files copied from the liblanguage repository into the extension root.
+# The native library must NOT be called liblanguage.so: Python imports the
+# ctypes module liblanguage.py from the same directory and would otherwise
+# mistake the C library for a Python extension module.
+BINDING_FILE = Path("bindings/python/liblanguage.py")
+NATIVE_LIBRARY = Path("build/liblanguage.so.0")  # symlink resolved before copy
+
+
+def discover_data_dirs(data_root: Path) -> list[str]:
+    """Language packs bundled with liblanguage (directories with grammar.xml)."""
+    if not data_root.is_dir():
+        raise SystemExit(f"missing liblanguage data directory: {data_root}")
+    return sorted(
+        path.name for path in data_root.iterdir()
+        if path.is_dir() and (path / "grammar.xml").is_file()
+    )
+
+
+def library_can_load(library_path: Path, code: str, data_dir: Path) -> bool:
+    """Ask the compiled liblanguage library whether it can load *data_dir*."""
+    lib = ctypes.CDLL(str(library_path))
+    lib.ll_engine_new.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+    lib.ll_engine_new.restype = ctypes.c_int
+    lib.ll_engine_load_language.argtypes = [
+        ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+    lib.ll_engine_load_language.restype = ctypes.c_int
+    lib.ll_engine_free.argtypes = [ctypes.c_void_p]
+    lib.ll_engine_free.restype = None
+    engine = ctypes.c_void_p()
+    if lib.ll_engine_new(ctypes.byref(engine)) != 0 or not engine.value:
+        return False
+    try:
+        rc = lib.ll_engine_load_language(
+            engine, code.encode("ascii"), str(data_dir).encode("utf-8"))
+        return rc == 0
+    finally:
+        lib.ll_engine_free(engine)
+
+
+def discover_language_dirs(library_path: Path, data_root: Path) -> list[str]:
+    """Return data packs actually loadable by the compiled liblanguage.
+
+    data/ can contain work-in-progress packs (e.g. copied before the C loader
+    is implemented/built); only languages the native library can load are
+    packaged so the extension never advertises an unusable language.
+    """
+    selected = []
+    for code in discover_data_dirs(data_root):
+        if library_can_load(library_path, code, data_root / code):
+            selected.append(code)
+        else:
+            print(f"skipping data pack {code!r}: not supported by {library_path.name}",
+                  file=sys.stderr)
+    return selected
+
+
+def copy_tree(src: Path, dst: Path) -> None:
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+
+
+def stage(liblanguage_root: Path, stage_dir: Path) -> None:
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True)
+
+    # Extension metadata, manifest, component, configuration.
+    for item in EXTENSION_DIR.rglob("*"):
+        if item.is_file():
+            dst = stage_dir / item.relative_to(EXTENSION_DIR)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, dst)
+
+    binding = liblanguage_root / BINDING_FILE
+    if not binding.is_file():
+        raise SystemExit(f"missing Python binding: {binding}")
+    shutil.copy2(binding, stage_dir / "liblanguage.py")
+
+    native = (liblanguage_root / NATIVE_LIBRARY).resolve()
+    if not native.is_file():
+        raise SystemExit(
+            f"missing native library: {liblanguage_root / NATIVE_LIBRARY} "
+            "(build liblanguage first with CMake)"
+        )
+    shutil.copy2(native, stage_dir / "liblanguage_native.so")
+
+    data_root = liblanguage_root / "data"
+    data_dirs = discover_language_dirs(native, data_root)
+    if not data_dirs:
+        raise SystemExit(f"no usable language packs found under {data_root}")
+    data_dst = stage_dir / "data"
+    data_dst.mkdir()
+    for lang in data_dirs:
+        copy_tree(data_root / lang, data_dst / lang)
+
+    # Strip Python caches if present.
+    for cache in stage_dir.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+
+
+def make_oxt(stage_dir: Path, out_path: Path) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        out_path.unlink()
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED,
+                         compresslevel=9) as archive:
+        # META-INF/manifest.xml first keeps unopkg happy on strict readers.
+        files = sorted(p for p in stage_dir.rglob("*") if p.is_file())
+        files.sort(key=lambda p: (p.relative_to(stage_dir).as_posix() != "META-INF/manifest.xml",
+                                  p.relative_to(stage_dir).as_posix()))
+        for file in files:
+            archive.write(file, file.relative_to(stage_dir).as_posix())
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--liblanguage", type=Path,
+                        default=ROOT.parent / "liblanguage",
+                        help="path to the liblanguage source checkout")
+    parser.add_argument("--out", type=Path,
+                        default=ROOT / "dist" / "liblanguage-libreoffice.oxt")
+    parser.add_argument("--stage-dir", type=Path,
+                        default=ROOT / "build" / "stage")
+    args = parser.parse_args(argv)
+
+    liblanguage_root = args.liblanguage.resolve()
+    stage_dir = args.stage_dir.resolve()
+    stage(liblanguage_root, stage_dir)
+    make_oxt(stage_dir, args.out.resolve())
+    print(f"staged in {stage_dir}")
+    print(f"wrote {args.out.resolve()} ({args.out.stat().st_size} bytes)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,460 @@
+# Design and Integration Notes
+
+This document describes how the LibreOffice extension integrates liblanguage
+into Writer, the data mapping decisions, implementation alternatives,
+measured performance, known limitations and next steps.
+
+Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
+x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.1.0
+with its Python binding `bindings/python/liblanguage.py`. Extension **v0.3.4**.
+
+## 1. How LibreOffice integrates a grammar checker
+
+### 1.1 Extension format
+
+A LibreOffice extension is a ZIP archive with the `.oxt` extension containing:
+
+- `description.xml`: identifier, version, display name, dependencies.
+- `META-INF/manifest.xml`: declares the media type of every component.
+- The component code and optional configuration files.
+
+`unopkg add file.oxt` (or *Tools > Extension Manager > Add*) extracts the
+archive into the user profile under `uno_packages/cache/.../file.oxt/`, so
+`__file__` in the Python component points to the extracted directory and
+bundled data/libraries can be located relative to it.
+
+The Python UNO component is declared in the manifest as:
+
+```xml
+<manifest:file-entry manifest:full-path="ll_proofreader.py"
+    manifest:media-type="application/vnd.sun.star.uno-component;type=Python"/>
+```
+
+and registers its implementation with `unohelper.ImplementationHelper`:
+
+```python
+g_ImplementationHelper = unohelper.ImplementationHelper()
+g_ImplementationHelper.addImplementation(
+    LlProofreader,
+    "org.liblanguage.LibreOfficeProofreader",
+    ("com.sun.star.linguistic2.Proofreader",),
+)
+```
+
+### 1.2 Implemented UNO interfaces
+
+- `com.sun.star.linguistic2.XProofreader`:
+  - `doProofreading(aDocumentIdentifier, aText, aLocale,
+    nStartOfSentencePosition, nSuggestedBehindEndOfSentencePosition,
+    aProperties) -> ProofreadingResult`
+  - `ignoreRule(aRuleIdentifier, aLocale)`
+  - `resetIgnoreRules()`
+  - `isSpellChecker() -> boolean`
+  - inherits from `XSupportedLocales`: `getLocales()`, `hasLocale(aLocale)`.
+- `XServiceInfo`, `XServiceName` and `XServiceDisplayName` for registration and
+  the name shown in *Writing Aids*.
+
+**Constructor caveat:** LibreOffice instantiates proofreader services with
+`createInstanceWithArgumentsAndContext`, passing hidden extra arguments. The
+Python constructor must accept them (`def __init__(self, ctx, *args)`);
+otherwise UNO call mapping fails and can crash the office process.
+
+### 1.3 Discovery, configuration and the "one checker per language" rule
+
+The conventional configuration file is `Linguistic.xcu`, declaring a
+`GrammarCheckers/<implementation-name>` node with a `Locales` list under
+`org.openoffice.Office/ServiceManager`. In LO 26.2 this file is **not strictly
+required** to discover a new proofreader: an `.oxt` without `Linguistic.xcu`
+was still detected and selected. The discovery path is:
+
+- `LngSvcMgr::UpdateAll()` (`linguistic/source/lngsvcmgr.cxx`) enumerates
+  components implementing `com.sun.star.linguistic2.Proofreader`, reads their
+  locales via `XSupportedLocales.getLocales()` and populates
+  `ServiceManager/GrammarCheckerList/<bcp47>` (comparing with
+  `LastFoundGrammarCheckers`).
+- `GrammarCheckingIterator` (`linguistic/source/gciterator.cxx`) selects the
+  checker for a locale from `GrammarCheckerList`, using BCP-47 fallbacks.
+- **Only the first service in the list is used for each language.**
+- The *Tools > Options > Language Settings > Writing Aids* page
+  (`cui/source/options/optlingu.cxx`) lists available checkers and writes the
+  chosen one to `GrammarCheckerList`.
+
+Consequences:
+
+- In a fresh profile, a newly installed extension is added and selected
+  automatically for its advertised locales.
+- In an existing profile with another checker configured for one of those
+  languages (e.g. LibreOffice's built-in `LanguageToolGrammarChecker` or the
+  LanguageTool extension), the new checker is appended after it; the user must
+  select **liblanguage** in *Writing Aids*.
+- LibreOffice 26.2 ships its own `org.openoffice.lingu.LanguageToolGrammarChecker`
+  in C++ (`libLanguageToollo.so`), which talks REST to a local LanguageTool
+  server. It is available but disabled by default, so it does not interfere in
+  a fresh profile.
+
+`Linguistic.xcu` is kept for convention and compatibility with older versions.
+
+### 1.4 Locales and language discovery
+
+`ll_proofreader.py` discovers supported languages at import time by scanning
+`data/<code>/grammar.xml` in the bundled extension directory. The build script
+only packages packs that the compiled native library can actually load
+(`ll_engine_load_language` probe), so a work-in-progress data directory in the
+liblanguage tree is never advertised.
+
+`getLocales()` currently advertises **44 locales**:
+
+- plain `es`, `gl`, `it`, `da`, `sk`, `en`;
+- 21 regional Spanish variants (`es-ES`, `es-MX`, ...);
+- `gl-ES`, `it-IT`/`it-CH`/`it-SM`/`it-VA`, `da-DK`/`da-GL`, `sk-SK`;
+- `en-US`/`en-GB`/`en-AU`/`en-CA`/`en-NZ`/`en-IE`/`en-ZA`/`en-IN`/`en-SG`.
+
+`hasLocale()` accepts any country/region for those languages. Including the
+plain locales also populates the `es`/`gl`/`it`/`da`/`sk`/`en` keys in
+`GrammarCheckerList`, which makes BCP-47 fallbacks work for any regional
+variant.
+
+### 1.5 Writer proofreading flow
+
+- `GrammarCheckingIterator` has a worker thread that dequeues paragraphs or
+  sentences and calls `doProofreading(...)` on the active checker.
+- `aText` contains the **whole paragraph**. `nStartOfSentencePosition` is the
+  requested sentence start and `nSuggestedBehindEndOfSentencePosition` is an
+  estimate computed with LibreOffice's `BreakIterator`. `aProperties` includes
+  `FieldPositions`, `FootnotePositions`, `SortedTextId`,
+  `DocumentElementsCount` and `ProofInfo`.
+- `GrammarCheckingIterator::ProcessResult` turns returned errors into text
+  markup: one markup per error (`nErrorType`, `nErrorStart`, `nErrorLength`,
+  optional properties such as `LineColor`/`LineType`) plus one `SENTENCE`
+  markup covering the processed range.
+- The next range to check is `nStartOfNextSentencePosition`; if it is before
+  the end of the text, the iterator enqueues another call starting there.
+- The context menu, *Ignore rule* action and native grammar dialog all use
+  these markups and callbacks.
+- Both `checkSentenceAtPosition` (context menu / dialog) and
+  `startProofreading` (document check) take this path.
+
+## 2. Proofreading data model and mapping
+
+### 2.1 UNO structures
+
+`ProofreadingResult`:
+
+| Field | Use |
+|---|---|
+| `aDocumentIdentifier` | copied from the request |
+| `aText` | copied from the request (whole paragraph) |
+| `aLocale` | locale from the request |
+| `nStartOfSentencePosition` | requested start position |
+| `nBehindEndOfSentencePosition` | index after the character ending the sentence (UTF-16 units) |
+| `nStartOfNextSentencePosition` | start of the next sentence to check |
+| `aErrors` | `sequence<SingleProofreadingError>` |
+| `aProperties` | extra properties; empty |
+| `xProofreader` | reference to the component instance |
+
+`SingleProofreadingError`:
+
+| Field | Use in this extension |
+|---|---|
+| `nErrorStart`, `nErrorLength` | offsets/length in **UTF-16 code units** in `aText` |
+| `nErrorType` | `TextMarkupType.PROOFREADING` (= 2) |
+| `aRuleIdentifier` | base rule id (`DIACRITICS_01`, without the `[2]` suffix) |
+| `aShortComment` | liblanguage `short_message`, falling back to `message` |
+| `aFullComment` | liblanguage `message` |
+| `aSuggestions` | liblanguage suggestions, capped at 10 |
+| `aProperties` | one `LineColor` `PropertyValue` per error (int32 RGB) |
+
+### 2.2 UTF-8 byte offsets to UTF-16 code units
+
+liblanguage returns `from`/`to` as **UTF-8 byte offsets** (exposed by the Python
+binding as `Match.start`/`Match.end`). UNO strings use **UTF-16 code units**
+(`sal_Unicode` indices), while Python indexes Unicode code points.
+
+The extension builds cumulative tables per Python character
+(`_offset_tables`) mapping character index to UTF-8 byte offset and UTF-16
+offset, then locates match boundaries with `bisect_left`. Example:
+
+```
+text: "Hola 😀 Capitulo 3."
+"Capitulo" starts at:
+  Python char index 6, UTF-8 byte 11, UTF-16 unit 8  (😀 is 2 UTF-16 units)
+```
+
+Without this conversion, underlines shift in text containing emojis or other
+non-BMP characters. The test verifies `nErrorStart=8` and the extracted UTF-16
+fragment `Capitulo`.
+
+### 2.3 Whole-paragraph checking strategy
+
+The extension follows the same approach as LibreOffice's built-in
+`LanguageToolGrammarChecker` and Grammalecte:
+
+1. Each callback runs `ll_check(aText)` on the whole paragraph. liblanguage
+   splits sentences internally with SRX and returns all matches with offsets
+   relative to the full paragraph.
+2. All paragraph errors are returned and
+   `nBehindEndOfSentencePosition = nStartOfNextSentencePosition = UTF-16 length
+   of the paragraph`, so LibreOffice does not call again for the remaining
+   sentences of that paragraph in this pass.
+3. Although the `XProofreader` documentation says errors should be limited to
+   the current sentence, LibreOffice tolerates whole-paragraph results and its
+   built-in C++ checker does the same. The extension does not early-return when
+   `nStartOfSentencePosition != 0`; it returns the paragraph result on every
+   call, which also supports `checkSentenceAtPosition` when the cursor is in a
+   later sentence. Both paths are validated headlessly.
+
+Advantages: reuses liblanguage's SRX sentence splitting and analysis, one call
+per paragraph instead of one per sentence, less UNO overhead. Drawback: long
+paragraphs are fully analysed on every text change (mitigated by the LRU cache
+for repeated text, but not while typing new text). For English in particular
+this is noticeable; checking per sentence or bounding paragraph length is a
+candidate optimisation.
+
+### 2.4 Rules, suggestions and ignoreRule
+
+- liblanguage returns the full rule id (e.g. `DIACRITICS_01[2]`). The
+  extension reports the base id (`DIACRITICS_01`) as `aRuleIdentifier`;
+  suggestions are passed through as provided by liblanguage (already
+  deduplicated and case-adjusted).
+- `ignoreRule(rid, locale)` stores the id and its base id in a per-language set
+  (or a global set when `locale.Language` is empty). Filtering happens while
+  building errors. `resetIgnoreRules()` clears both sets. LibreOffice treats
+  ignore rules as service/session state; this extension does not persist them.
+- The cache stores raw liblanguage matches, so changing ignored rules does not
+  invalidate the cache; filtering is applied when errors are built.
+
+### 2.5 Underline colours
+
+`TextMarkupDescriptor` documents `LineColor` as an int32 RGB value (sent via
+`uno.Any("long", color)`). The extension uses the same palette as
+LibreOffice's built-in `LanguageToolGrammarChecker`:
+
+- red `0xFF0000` (`COL_LIGHTRED`) for `type == "misspelling"` or spelling /
+  diacritics / confusion categories (`MISSPELLING`, `DIACRITICS`, `CONFUSIONS`,
+  `MULTITOKEN_SPELLING`, `TYPOS`);
+- blue `0x0000FF` (`COL_LIGHTBLUE`) for `type` `style`/`typographical` or
+  typography / casing / punctuation categories (`CASING`, `PUNCTUATION`,
+  `STYLE`, `TYPOGRAPHY`, `ACCURATE_TYPOGRAPHY`);
+- orange `0xD16820` for everything else (grammar, agreement, etc.).
+
+`LineType` (underline style: `WAVE`, `DASH`, `BOLDWAVE`, `BOLD`) is not forced,
+so the user's Writer preference is preserved.
+
+### 2.6 Field and footnote markers
+
+Writer passes `FieldPositions` and `FootnotePositions` in `aProperties`:
+UTF-16 sequences with the start position of each field or footnote anchor in
+the expanded paragraph text (e.g. a page-number field leaves a ZWSP plus the
+expanded text at the given position). The extension discards any error whose
+span `[nErrorStart, nErrorStart + nErrorLength)` contains one of those
+positions, so it does not offer replacements that could modify a field or
+footnote anchor.
+
+LibreOffice only reports the start position, not the expanded length of the
+field; an error entirely inside expanded field text could still be reported.
+`SortedTextId` and `DocumentElementsCount` are currently unused.
+
+### 2.7 Synthetic spelling rules filtered out
+
+Recent liblanguage adds a synthetic spelling rule to `ll_check()` for Spanish
+(`MORFOLOGIK_RULE_ES`) and English (`MORFOLOGIK_RULE_EN_US`), category `TYPOS`,
+type `misspelling`, with suggestions (run-on/split, case conversion,
+replacement pairs, etc.).
+
+The extension **filters out** matches whose `rule_id` starts with
+`MORFOLOGIK_RULE_` before converting them into UNO errors:
+
+- Writer already spell-checks with Hunspell and has access to the user's
+  personal dictionaries; returning liblanguage spelling errors from the
+  proofreader would duplicate underlines and context-menu suggestions, and
+  `isSpellChecker()` remains `false`.
+- The filter is output-only: the speller still runs inside `ll_check()` and
+  its cost is still paid. To use liblanguage's speller in LibreOffice, the
+  right integration is an `XSpellChecker` implementation; to avoid the cost,
+  the C API would need an option to omit the synthetic spelling rule when
+  checking grammar.
+
+### 2.8 Latest liblanguage English engine
+
+The English pack is now a complete engine: its own tokenizer/tagger, native
+OpenNLP tokenizer/POS/chunker models, `EnglishHybridDisambiguator`, synthesizer
+extensions and filters. It contains **5,572 rules** and passes **21,351**
+conformance examples. `data/en` is ~25 MB including OpenNLP models and AvsAn
+data (Apache-2.0 licenses included in the data directory). Loading English
+takes roughly 0.6 s and sentence checks are significantly slower than the
+other languages (see benchmarks below).
+
+## 3. Implementation alternatives
+
+| Approach | How | Pros | Cons | Verdict |
+|---|---|---|---|---|
+| **Python UNO + ctypes** (current) | Python component in `.oxt`; `import liblanguage`; `Engine(library_path=..., data_root=...)` | No LibreOffice SDK or Java; reuses existing binding and native library; fast iteration; access to bundled data via `__file__`; sufficient performance for most languages | Requires LibreOffice's Python UNO provider (`libreoffice-pyuno` on Fedora; verify Flatpak/Snap/minimal installs); native binary per platform; Python ≥ 3.10; ctypes/GIL overhead (small) | Current implementation |
+| **Native C++ UNO component** | `SharedLibrary` component with `extern "C" component_getFactory`, built against the LibreOffice SDK; links liblanguage (ideally static); registered via `.components`/`.uno.rdb` or native manifest entry | No Python dependency; direct C API calls; maximum control/performance | Requires LibreOffice SDK and headers/ABI per platform and version; more build complexity; must reimplement mapping/caching/field logic in C++ | Future option if Python dependency or performance becomes a problem |
+| **Java UNO** | Like the LanguageTool add-on: JNI to liblanguage or an auxiliary server | Familiar extension ecosystem | Adds Java + JNI/process management; defeats liblanguage's Java-free goal | Rejected |
+| **HTTP/pipe sidecar** | Local server process exposing liblanguage; UNO component calls it | Decouples engine; reusable by other clients | `doProofreading` is synchronous; process/port/latency handling; more moving parts; harder packaging | Not for now |
+
+### 3.1 Packaging and runtime details
+
+- **Python/UNO requirement:** LibreOffice loads the component with its Python
+  loader. On Fedora this needs `libreoffice-pyuno` (installed here); official
+  builds usually include Python, but Flatpak/Snap and minimal distributions
+  must be verified. The binding requires Python ≥ 3.10; tested with 3.14.
+- **Native library name:** the bundled library is copied as
+  `liblanguage_native.so`. It must **not** be named `liblanguage.so`: Python
+  would try to load it as a Python extension module because `liblanguage.py`
+  sits in the same directory. `Engine(library_path=..., data_root=...)`
+  receives explicit paths inside the extracted extension.
+- **Dynamic dependencies:** `liblanguage.so` links against `libpcre2-8`,
+  `libxml2`, `libz`, `liblzma` and libc (common on Linux desktops). For wider
+  distribution, document these or build liblanguage with static PCRE2/libxml2
+  to reduce external dependencies.
+- **Cross-platform:** `tools/build_oxt.py` currently assumes `.so`; Windows
+  (`.dll`) and macOS (`.dylib`) require platform builds and platform metadata
+  in `description.xml`/manifest. The Python code and binding are portable.
+- **Data packs:** `tools/build_oxt.py` probes the compiled library with
+  `ll_engine_load_language` and packages the packs it can load:
+
+  | Pack | Size | Notes |
+  |---|---:|---|
+  | `en` | ~25 MB | English rules, dictionaries, OpenNLP models, AvsAn (Apache-2.0) |
+  | `es` | ~9 MB | Spanish + English auxiliary data (LGPL-2.1) |
+  | `gl` | 7.5 MB | Galician (LGPL-2.1) |
+  | `it` | 1.1 MB | Italian (LGPL-2.1) |
+  | `da` | 948 KB | Danish (LGPL-2.1) |
+  | `sk` | 3.7 MB | Slovak (LGPL-2.1) |
+
+  The resulting `.oxt` is ~23.6 MB (~22.5 MiB) compressed and ~48 MB
+  extracted. `description.xml` declares `LibreOffice 7.0+` as minimum; only
+  26.2 has been tested.
+
+## 4. Verification and benchmarks
+
+### 4.1 Test coverage
+
+`tests/run_uno_test.py` installs the `.oxt` into a temporary profile, launches
+a private headless `soffice` with a UNO socket, and checks:
+
+- **Component:** implementation name, service names, display name,
+  `isSpellChecker() == False`, 44 advertised locales, `hasLocale()` for
+  supported languages and rejection of an unsupported locale.
+- **Proofreading (all six languages):**
+  - Spanish: `MAYUSCULAS_INICIO_FRASE` on `LA` → `La` (blue), `DIACRITICS_01`
+    and `DIACRITICS_02` on `Capitulo` → `Capítulo` (red);
+  - Galician: `GENERAL_NUMBER_AGREEMENT_ERRORS` on `Os can` → `O can` /
+    `Os cans`;
+  - Italian: `ST_01_003` on `più migliore` → `migliore` (orange);
+  - Danish: `tilsidst` → `til sidst` and `standart_standard` → `standard`;
+  - Slovak: `KOHO_CI` on `koho dom` → `čí dom`;
+  - English: `IT_IS` on `Its` → `It's` (red).
+- **UTF-16 conversion:** an error after an emoji (`Hola 😀 Capitulo 3.`)
+  starts at UTF-16 offset 8.
+- **Spelling filter:** texts with misspellings produce no
+  `MORFOLOGIK_RULE_*` errors, while grammar errors still appear.
+- **Field/footnote markers:** synthetic `FieldPositions`/`FootnotePositions`
+  filter overlapping errors only; a real Writer document with a page-number
+  field keeps normal text errors and respects the marker.
+- **Session rules:** `ignoreRule` removes a rule; `resetIgnoreRules` restores
+  it.
+- **Service manager:** the proofreader is listed and configured for `es-ES`,
+  `es-MX`, `es`, `gl-ES`, `gl`, `it-IT`, `it`, `da-DK`, `da`, `sk-SK`, `sk`,
+  `en-US`, `en-GB` and `en`.
+- **Writer:** hidden Writer documents with the corresponding `CharLocale`
+  return the expected errors through `ProofreadingIterator.checkSentenceAtPosition`
+  in all six languages; `startProofreading` marks paragraphs checked.
+
+Expected final output: `ALL TESTS PASSED`.
+
+### 4.2 Measured performance
+
+Direct liblanguage benchmark (Python binding, median of 10 calls after warm-up,
+this machine, without the extension cache):
+
+| Operation | Time |
+|---|---:|
+| Load `es` / `en` | ~284 ms / ~624 ms |
+| Load `gl` / `it` / `da` / `sk` | ~40 / 9 / 9 / 15 ms |
+| `es`, 162-char example (6 errors) | ~71.7 ms |
+| `es`, 46 chars with spelling errors | ~107.7 ms |
+| `en`, 73 chars, correct | ~181.5 ms |
+| `en`, 51 chars with spelling errors | ~211.2 ms |
+| `en`, 592 chars (8 sentences) | ~1,440.8 ms |
+| `gl` 21 / `it` 38 / `da` 42 / `sk` 24 chars | ~3.1 / 0.4 / 0.3 / 0.4 ms |
+
+The first call into the component also includes lazy language loading and
+initial regex compilation. Spanish and English load speller dictionaries even
+though their synthetic spelling results are filtered; English additionally has
+5,572 rules and OpenNLP models, making it by far the heaviest language. All
+instances share one engine and a 200-paragraph LRU cache; loading is lazy so
+opening *Writing Aids* does not pay the cost. An `RLock` serialises
+checks/loading (the C engine is thread-safe after loading, but loading must not
+run concurrently with `ll_check`).
+
+## 5. Limitations and roadmap
+
+Known limitations:
+
+1. **Sentence contract and long paragraphs:** whole-paragraph checking works on
+   LO 26.2 and matches the built-in checker, but the `XProofreader` contract
+   asks errors to be limited to the current sentence. English paragraphs are
+   expensive (~1.4 s for 8 sentences); checking sentence by sentence (using
+   `nSuggestedBehindEndOfSentencePosition`) or bounding paragraph size is the
+   first performance improvement to evaluate.
+2. **Speller cost and integration:** filtering `MORFOLOGIK_RULE_*` prevents
+   duplicate Hunspell underlines but still pays the speller cost; separating
+   the speller (`XSpellChecker` or a C API switch to skip synthetic rules)
+   would address both using liblanguage's speller and performance.
+3. **Persistent options:** no options dialog or persistent configuration for
+   enabling/disabling rules or categories, or for rules with `default="off"`
+   (excluded by default). `ignoreRule` is session-only. A future options page
+   could follow the Lightproof/Grammalecte pattern (`OptionsDialog.xcs/.xcu` +
+   `XContainerWindowEventHandler`) or a per-user JSON file, mapping to
+   `CheckOptions(rules=...)` / `ignoreRule`.
+4. **Mixed-language paragraphs:** the proofreader checks the whole paragraph
+   using the locale of the current sentence; mixed-language paragraphs may get
+   rules applied to the wrong language portions.
+5. **Field/footnote granularity:** only marker start positions are available,
+   not expanded field lengths.
+6. **Unused proofreading properties:** `LineType` (underline style),
+   `FullCommentURL`, `SortedTextId`, `DocumentElementsCount` and spelling via
+   `isSpellChecker` are not used.
+7. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
+   binaries, no Flatpak/Snap verification, no CI, no release/update metadata.
+   Source license for this repository still to be selected; upstream data
+   licenses (LGPL-2.1, Apache-2.0) must be preserved.
+8. **Visual GUI verification:** headless tests validate real Writer
+   processing, colours as properties, and the native proofreading paths; a
+   manual GUI smoke test (underlines/colours, context menu, apply suggestion,
+   ignore rule, *Writing Aids*) is still worthwhile.
+
+Suggested next steps:
+
+1. Improve English responsiveness: sentence-by-sentence checking or paragraph
+   size strategy; benchmark inside Writer.
+2. Add persistent options/rule filtering (possibly with a small liblanguage API
+   to list rules and categories).
+3. Add platform builds, CI, license and release metadata.
+4. Evaluate a native C++ UNO component if Python/UNO provider requirements or
+   performance become blockers.
+
+## 6. References
+
+- LibreOffice Developer Guide, *Extensions*:
+  <https://wiki.documentfoundation.org/Documentation/DevGuide/Extensions>
+- LibreOffice SDK Guide, *The Linguistics API*:
+  <https://wiki.documentfoundation.org/Documentation/SDKGuide/The_Linguistics_API>
+- UNO IDL: `XProofreader`, `ProofreadingResult`,
+  `SingleProofreadingError`, `XSupportedLocales`, `XFlatParagraph`,
+  `XFlatParagraphIteratorProvider`, `XProofreadingIterator`, `TextMarkupType`
+  (`offapi/com/sun/star/...`).
+- Lightproof (`LibreOffice/dictionaries`, e.g. `en/Lightproof.py`,
+  `en/Lightproof.components`, `en/Linguistic.xcu`, `en/META-INF/manifest.xml`).
+- Grammalecte for LibreOffice (`newtondotcom/grammalecte`,
+  `gc_core/py/oxt/Grammalecte.py`, `Linguistic.xcu`, `manifest.xml`).
+- LanguageTool for LibreOffice
+  (`languagetool-org/languagetool-for-libreoffice`).
+- LibreOffice core source: `linguistic/source/gciterator.cxx`,
+  `linguistic/source/lngsvcmgr.cxx`, `cui/source/options/optlingu.cxx`,
+  `linguicomponent/source/spellcheck/languagetool/languagetoolimp.cxx`.
+- liblanguage: `include/liblanguage/liblanguage.h`,
+  `bindings/python/liblanguage.py`, `docs/05-c-library-multilingual.md`,
+  `docs/06-c-api.md`.

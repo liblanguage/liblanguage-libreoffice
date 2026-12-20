@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:component-data oor:name="Linguistic"
+        oor:package="org.openoffice.Office"
+        xmlns:oor="http://openoffice.org/2001/registry"
+        xmlns:xs="http://www.w3.org/2001/XMLSchema">
+    <node oor:name="ServiceManager">
+        <node oor:name="GrammarCheckers">
+            <node oor:name="org.liblanguage.LibreOfficeProofreader" oor:op="fuse">
+                <prop oor:name="Locales" oor:type="oor:string-list">
+                    <value>da da-DK da-GL es es-ES es-MX es-AR es-CO es-CL es-PE es-VE es-US es-UY es-PY es-EC es-BO es-CR es-CU es-DO es-GT es-HN es-NI es-PA es-PR es-SV gl gl-ES it it-IT it-CH it-SM it-VA sk sk-SK</value>
+                </prop>
+            </node>
+        </node>
+    </node>
+</oor:component-data>
