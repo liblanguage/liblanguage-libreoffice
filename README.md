@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.3.4, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.3.5, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -51,7 +51,7 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.3.4) |
+| `extension/description.xml` | Extension metadata (v0.3.5) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the sibling `liblanguage` tree |
@@ -117,11 +117,13 @@ menu and the native grammar dialog.
   provider and bundled native library.
 - **No persistent options yet:** there is no options dialog or persistent
   rule/category configuration; `ignoreRule` state lasts for the session.
-- **English performance:** the full English engine (5,572 rules plus OpenNLP
-  models) is heavier: about 0.6 s to load, ~0.18 s for a 73-character sentence
-  and ~1.4 s for a 592-character paragraph. The whole paragraph is checked at
-  once (same approach as LibreOffice's built-in LanguageTool checker), and the
-  cache only helps when the same text is checked again. See
+- **English performance:** English is still the heaviest language (5,572
+  rules plus OpenNLP models), though liblanguage's latest fast-regex/matcher
+  work brought it to roughly 0.56 s lazy load, ~9 ms for a 20-character
+  sentence, ~16.5 ms for a 73-character sentence and ~130 ms for a
+  592-character paragraph (8 sentences). The whole paragraph is still checked
+  at once (same approach as LibreOffice's built-in LanguageTool checker), and
+  the cache only helps when the same text is checked again. See
   `docs/design.md` for the benchmark and options.
 - **Spelling cost:** filtering synthetic spelling rules avoids duplicate
   underlines, but the speller still runs inside `ll_check()` and its cost is

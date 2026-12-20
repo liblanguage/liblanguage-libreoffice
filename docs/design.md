@@ -6,7 +6,7 @@ measured performance, known limitations and next steps.
 
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.1.0
-with its Python binding `bindings/python/liblanguage.py`. Extension **v0.3.4**.
+with its Python binding `bindings/python/liblanguage.py`. Extension **v0.3.5**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -280,9 +280,11 @@ The English pack is now a complete engine: its own tokenizer/tagger, native
 OpenNLP tokenizer/POS/chunker models, `EnglishHybridDisambiguator`, synthesizer
 extensions and filters. It contains **5,572 rules** and passes **21,351**
 conformance examples. `data/en` is ~25 MB including OpenNLP models and AvsAn
-data (Apache-2.0 licenses included in the data directory). Loading English
-takes roughly 0.6 s and sentence checks are significantly slower than the
-other languages (see benchmarks below).
+data (Apache-2.0 licenses included in the data directory). With the latest
+regex/matcher optimisations, loading English takes roughly 0.56 s and checks
+run at ~9 ms for a 20-char sentence, ~16.5 ms for 73 chars and ~130 ms for a
+592-char paragraph (see benchmarks below); still slower than Italian, Danish
+or Slovak, but fast enough for interactive use.
 
 ## 3. Implementation alternatives
 
@@ -367,27 +369,29 @@ Expected final output: `ALL TESTS PASSED`.
 ### 4.2 Measured performance
 
 Direct liblanguage benchmark (Python binding, median of 10 calls after warm-up,
-this machine, without the extension cache):
+this machine, without the extension cache) with the latest fast-regex/matcher
+optimisations:
 
 | Operation | Time |
 |---|---:|
-| Load `es` / `en` | ~284 ms / ~624 ms |
-| Load `gl` / `it` / `da` / `sk` | ~40 / 9 / 9 / 15 ms |
-| `es`, 162-char example (6 errors) | ~71.7 ms |
-| `es`, 46 chars with spelling errors | ~107.7 ms |
-| `en`, 73 chars, correct | ~181.5 ms |
-| `en`, 51 chars with spelling errors | ~211.2 ms |
-| `en`, 592 chars (8 sentences) | ~1,440.8 ms |
-| `gl` 21 / `it` 38 / `da` 42 / `sk` 24 chars | ~3.1 / 0.4 / 0.3 / 0.4 ms |
+| Load `es` / `en` | ~229 ms / ~556 ms |
+| Load `gl` / `it` / `da` / `sk` | ~33 / 8 / 7 / 12 ms |
+| `es`, 162-char example (6 errors) | ~15.9 ms |
+| `es`, 53-char sentence (3 errors) | ~7.3 ms |
+| `en`, 20-char sentence (1 error) | ~8.9 ms |
+| `en`, 73 chars, correct | ~16.5 ms |
+| `en`, 592 chars (8 sentences) | ~130.5 ms |
+| `gl` 21 / `it` 38 / `da` 42 / `sk` 24 chars | ~1.5 / 0.1 / 0.1 / 0.2 ms |
 
-The first call into the component also includes lazy language loading and
-initial regex compilation. Spanish and English load speller dictionaries even
-though their synthetic spelling results are filtered; English additionally has
-5,572 rules and OpenNLP models, making it by far the heaviest language. All
-instances share one engine and a 200-paragraph LRU cache; loading is lazy so
-opening *Writing Aids* does not pay the cost. An `RLock` serialises
-checks/loading (the C engine is thread-safe after loading, but loading must not
-run concurrently with `ll_check`).
+Full conformance in Release now takes ~5.6 s for Spanish (previously ~13 s)
+and ~24 s for English (previously ~1.5 min). The first call into the component
+also includes lazy language loading and initial regex compilation. Spanish and
+English load speller dictionaries even though their synthetic spelling results
+are filtered; English additionally has 5,572 rules and OpenNLP models, so it
+remains the heaviest language. All instances share one engine and a
+200-paragraph LRU cache; loading is lazy so opening *Writing Aids* does not pay
+the cost. An `RLock` serialises checks/loading (the C engine is thread-safe
+after loading, but loading must not run concurrently with `ll_check`).
 
 ## 5. Limitations and roadmap
 
@@ -395,10 +399,11 @@ Known limitations:
 
 1. **Sentence contract and long paragraphs:** whole-paragraph checking works on
    LO 26.2 and matches the built-in checker, but the `XProofreader` contract
-   asks errors to be limited to the current sentence. English paragraphs are
-   expensive (~1.4 s for 8 sentences); checking sentence by sentence (using
-   `nSuggestedBehindEndOfSentencePosition`) or bounding paragraph size is the
-   first performance improvement to evaluate.
+   asks errors to be limited to the current sentence. The latest liblanguage
+   optimisations cut English checks from ~1.4 s to ~130 ms for an 8-sentence
+   paragraph, so this is much less urgent; sentence-by-sentence checking (using
+   `nSuggestedBehindEndOfSentencePosition`) remains a candidate for very long
+   paragraphs or further responsiveness improvements.
 2. **Speller cost and integration:** filtering `MORFOLOGIK_RULE_*` prevents
    duplicate Hunspell underlines but still pays the speller cost; separating
    the speller (`XSpellChecker` or a C API switch to skip synthetic rules)
