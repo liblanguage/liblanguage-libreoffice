@@ -3,9 +3,9 @@
 
 Implements com.sun.star.linguistic2.XProofreader and calls the native
 liblanguage C library through its ctypes bindings (liblanguage.py) bundled
-next to this module.  The component checks the whole paragraph once per
-callback (like LibreOffice's built-in LanguageToolGrammarChecker and
-Grammalecte do) and reports UTF-16 based error spans.
+next to this module.  Each callback checks one sentence range with
+liblanguage's single-sentence entry point and reports UTF-16 based error spans
+relative to the whole paragraph.
 
 Supported languages are discovered from the bundled language packs under
 data/<code>/ (language.llpack bundles produced with ll-data, or raw
@@ -98,7 +98,7 @@ _LOCALES = tuple(
 )
 
 MAX_SUGGESTIONS = 10      # same cap as LibreOffice's built-in LanguageTool checker
-CACHE_SIZE = 200          # cached parses (paragraph text -> matches)
+CACHE_SIZE = 200          # cached sentence parses (code, sentence) -> matches
 PROOFREADING_MARKUP = 2   # com.sun.star.text.TextMarkupType.PROOFREADING
 
 # Proofreading underline colors (RGB int32, TextMarkupDescriptor LineColor).
@@ -177,16 +177,16 @@ def _get_check_options():
     return _check_options
 
 
-def _check_matches(code, text):
-    """Run liblanguage on *text*; results are cached by (code, text)."""
-    key = (code, text)
+def _check_matches(code, sentence):
+    """Run liblanguage on one sentence; results are cached by (code, sentence)."""
+    key = (code, sentence)
     with _lock:
         cached = _match_cache.get(key)
         if cached is not None:
             _match_cache.move_to_end(key)
             return cached
         engine = _get_engine(code)
-        matches = tuple(engine.check(text, code, _get_check_options()))
+        matches = tuple(engine.check_sentence(sentence, code, _get_check_options()))
         _match_cache[key] = matches
         if len(_match_cache) > CACHE_SIZE:
             _match_cache.popitem(last=False)
@@ -226,8 +226,36 @@ def _make_line_color_property(color):
     return property_value
 
 
-def _build_errors(text, matches, ignored, protected_positions=()):
-    """Convert liblanguage Match objects to UNO SingleProofreadingError structs."""
+
+
+def _char_index_for_utf16(utf16_offsets, pos):
+    """Map a UTF-16 offset in *text* to the corresponding Python char index."""
+    idx = bisect.bisect_left(utf16_offsets, pos)
+    if idx < len(utf16_offsets) and utf16_offsets[idx] == pos:
+        return idx
+    # Offset inside a surrogate pair or out of range: clamp to the closest
+    # character boundary.
+    if idx <= 0:
+        return 0
+    if idx >= len(utf16_offsets):
+        return len(utf16_offsets) - 1
+    return idx - 1
+
+
+def _skip_whitespace_char_index(text, index):
+    length = len(text)
+    while index < length and text[index].isspace():
+        index += 1
+    return index
+
+
+def _build_errors(text, matches, ignored, protected_positions=(), base_u16=0):
+    """Convert liblanguage Match objects to UNO SingleProofreadingError structs.
+
+    Spans are offset by *base_u16* (UTF-16 units) because *text* can be the
+    current sentence slice of a larger paragraph, while protected positions
+    from Writer are absolute paragraph positions.
+    """
     if not matches:
         return ()
     byte_offsets, utf16_offsets = _offset_tables(text)
@@ -245,8 +273,8 @@ def _build_errors(text, matches, ignored, protected_positions=()):
                 or byte_offsets[start_char] != match.start
                 or byte_offsets[end_char] != match.end):
             continue
-        start_u16 = utf16_offsets[start_char]
-        end_u16 = utf16_offsets[end_char]
+        start_u16 = base_u16 + utf16_offsets[start_char]
+        end_u16 = base_u16 + utf16_offsets[end_char]
         if end_u16 <= start_u16:
             continue
         # Do not report errors that span a field/footnote marker: applying a
@@ -322,25 +350,50 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
         result.aProperties = ()
         result.xProofreader = self
 
+        text_len = _utf16_length(text)
+        result.nBehindEndOfSentencePosition = text_len
+        result.nStartOfNextSentencePosition = text_len
+
         code = _language_code(locale)
-        if not code:
+        if not code or not text:
+            return result
+
+        start_u16 = max(0, min(int(start_of_sentence_pos), text_len))
+        if start_u16 >= text_len:
             return result
 
         try:
-            matches = _check_matches(code, text)
+            _, utf16_offsets = _offset_tables(text)
+            start_char = _char_index_for_utf16(utf16_offsets, start_u16)
+            base_u16 = utf16_offsets[start_char]
+
+            # LibreOffice passes a probable sentence end from its BreakIterator.
+            # Check just that slice as a single sentence (ll_check_sentence) so
+            # errors stay within the current sentence and mixed-language
+            # paragraphs get each sentence's locale.
+            suggested_end = int(suggested_behind_end_pos)
+            if suggested_end <= start_u16 or suggested_end > text_len:
+                suggested_end = text_len
+            end_char = _char_index_for_utf16(utf16_offsets, suggested_end)
+            if end_char <= start_char:
+                end_char = len(text)
+            sentence = text[start_char:end_char]
+            end_u16 = utf16_offsets[end_char]
+            next_char = _skip_whitespace_char_index(text, end_char)
+            next_u16 = utf16_offsets[next_char]
+
+            matches = _check_matches(code, sentence)
             ignored = self._ignored_for(locale)
             protected = _protected_positions(properties)
-            result.aErrors = _build_errors(text, matches, ignored, protected)
+            result.aErrors = _build_errors(
+                sentence, matches, ignored, protected, base_u16)
         except Exception:
             _log("doProofreading failed for %r:\n%s" % (locale.Language, traceback.format_exc()))
+            end_u16 = text_len
+            next_u16 = text_len
 
-        # We inspect the whole paragraph in this call (the exact same strategy
-        # as LibreOffice's LanguageToolGrammarChecker): tell Writer that the
-        # paragraph is done so it does not call us again for the other
-        # sentences.  Error spans are relative to the whole paragraph text.
-        paragraph_end = _utf16_length(text)
-        result.nBehindEndOfSentencePosition = paragraph_end
-        result.nStartOfNextSentencePosition = paragraph_end
+        result.nBehindEndOfSentencePosition = end_u16
+        result.nStartOfNextSentencePosition = next_u16
         return result
 
     def ignoreRule(self, rule_identifier, locale):

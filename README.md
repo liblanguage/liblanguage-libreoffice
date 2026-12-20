@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.3.7, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.3.8, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -27,6 +27,11 @@ Python 3.14 / `libreoffice-pyuno`).
   source). Upstream `LICENSE-*`/`NOTICE-*` files are also kept beside each
   bundle in the `.oxt`; if `ll-data` is unavailable the build falls back to
   copying raw data.
+- **Sentence-scoped checks:** each Writer callback checks only the current
+  sentence slice (`ll_check_sentence`), returns errors relative to the whole
+  paragraph and reports the sentence end / next sentence start. This honours
+  the `XProofreader` contract, avoids whole-paragraph latency and gives
+  mixed-language paragraphs the correct locale per sentence.
 - **Correct UTF-16 offsets:** liblanguage reports UTF-8 byte offsets; the
   extension converts them to the UTF-16 code-unit offsets LibreOffice expects,
   including text containing non-BMP characters (e.g. emojis).
@@ -59,7 +64,7 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.3.7) |
+| `extension/description.xml` | Extension metadata (v0.3.8) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the sibling `liblanguage` tree |
@@ -96,13 +101,14 @@ with a UNO socket, and verifies:
 
 - component metadata, 44 advertised locales and `hasLocale()`;
 - direct proofreading in all six languages, including suggestions and colours,
-  UTF-16 offsets with emoji, and `ignoreRule`/`resetIgnoreRules`;
+  UTF-16 offsets with emoji, sentence boundaries, mixed-language sentences and
+  `ignoreRule`/`resetIgnoreRules`;
 - skipping the synthetic spelling rule via
   `CheckOptions(include_spelling=False)` (no spelling errors returned);
 - `FieldPositions`/`FootnotePositions` handling, including a real Writer
   document with a page-number field;
 - service-manager discovery/configuration for all supported languages;
-- Writer `ProofreadingIterator.checkSentenceAtPosition()` and
+- Writer `ProofreadingIterator.checkSentenceAtPosition()` per sentence and
   `startProofreading()` in all six languages.
 
 Expected final line: `ALL TESTS PASSED`.
@@ -125,8 +131,8 @@ menu and the native grammar dialog.
 
 ## Limitations
 
-- **Linux x86_64 only for now:** the build script packages
-  `build/liblanguage.so.0`. Windows/macOS need platform-specific native
+- **Linux x86_64 only for now:** the build script packages the current
+  `build/liblanguage.so`. Windows/macOS need platform-specific native
   libraries and packaging; Flatpak/Snap require verifying the Python UNO
   provider and bundled native library.
 - **No persistent options yet:** there is no options dialog or persistent
@@ -135,10 +141,11 @@ menu and the native grammar dialog.
   rules plus OpenNLP models), though liblanguage's fast-regex/matcher work and
   first-token/POS rule index brought it to roughly 0.55 s lazy load, ~5.7 ms
   for a 20-character sentence, ~11 ms for a 73-character sentence and ~88 ms
-  for a 592-character paragraph (8 sentences, `include_spelling=False`). The
-  whole paragraph is still checked at once (same approach as LibreOffice's
-  built-in LanguageTool checker), and the cache only helps when the same text
-  is checked again. See `docs/design.md` for the benchmark and options.
+  for a 592-character paragraph (8 sentences, `include_spelling=False`).
+  Checks are sentence-scoped (Writer calls the proofreader per sentence range),
+  and the LRU cache stores parsed sentences; typing in one sentence re-checks
+  that sentence when Writer calls it, while the rest can stay cached. See
+  `docs/design.md` for the benchmark and options.
 - **Spelling integration:** the extension uses `include_spelling=False`, so
   liblanguage's speller is not used and Writer continues to spell-check with
   Hunspell. liblanguage 0.2.0 now exposes a public speller for Spanish and

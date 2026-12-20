@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.3.7**.
+Extension **v0.3.8**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -186,31 +186,41 @@ Without this conversion, underlines shift in text containing emojis or other
 non-BMP characters. The test verifies `nErrorStart=8` and the extracted UTF-16
 fragment `Capitulo`.
 
-### 2.3 Whole-paragraph checking strategy
+### 2.3 Sentence-range checking strategy
 
-The extension follows the same approach as LibreOffice's built-in
-`LanguageToolGrammarChecker` and Grammalecte:
+Writer calls `doProofreading` with the whole paragraph in `aText`,
+`nStartOfSentencePosition` and `nSuggestedBehindEndOfSentencePosition`
+(a sentence-end estimate from Writer's `BreakIterator`), both as UTF-16
+offsets. The extension checks only the current sentence:
 
-1. Each callback runs `ll_check(aText)` on the whole paragraph. liblanguage
-   splits sentences internally with SRX and returns all matches with offsets
-   relative to the full paragraph.
-2. All paragraph errors are returned and
-   `nBehindEndOfSentencePosition = nStartOfNextSentencePosition = UTF-16 length
-   of the paragraph`, so LibreOffice does not call again for the remaining
-   sentences of that paragraph in this pass.
-3. Although the `XProofreader` documentation says errors should be limited to
-   the current sentence, LibreOffice tolerates whole-paragraph results and its
-   built-in C++ checker does the same. The extension does not early-return when
-   `nStartOfSentencePosition != 0`; it returns the paragraph result on every
-   call, which also supports `checkSentenceAtPosition` when the cursor is in a
-   later sentence. Both paths are validated headlessly.
+1. Convert the UTF-16 start/end hints to Python character indices using the
+   paragraph offset table and extract the sentence slice.
+2. Run `ll_check_sentence` (Python: `Engine.check_sentence`) on that slice with
+   the current locale and `CheckOptions(include_spelling=False,
+   max_suggestions=10)`. The slice is treated as a single sentence; liblanguage
+   does not re-split it.
+3. Map match spans back to paragraph UTF-16 offsets by adding the UTF-16 base
+   offset of the slice; field/footnote positions from Writer are absolute
+   paragraph offsets and are compared against those absolute spans.
+4. Return `nBehindEndOfSentencePosition` at the end of the range and
+   `nStartOfNextSentencePosition` after following whitespace. Writer then
+   queues the next sentence (or finishes the paragraph).
 
-Advantages: reuses liblanguage's SRX sentence splitting and analysis, one call
-per paragraph instead of one per sentence, less UNO overhead. Drawback: long
-paragraphs are fully analysed on every text change (mitigated by the LRU cache
-for repeated text, but not while typing new text). For English in particular
-this is noticeable; checking per sentence or bounding paragraph length is a
-candidate optimisation.
+Compared with the earlier whole-paragraph prototype (which returned one result
+for the whole paragraph, like LibreOffice's built-in LanguageTool checker):
+
+- errors are limited to the current sentence, matching the `XProofreader`
+  contract;
+- each callback does work proportional to the current sentence, not the whole
+  paragraph;
+- mixed-language paragraphs work because Writer calls each sentence with its
+  locale, and only that sentence is checked;
+- the LRU cache stores results per `(language, sentence)`, so repeated or
+  unchanged sentences reuse cached matches;
+- the trade-off is more UNO callbacks per paragraph, each shorter. The sentence
+  boundary is Writer's `BreakIterator` suggestion; if it misplaces an
+  abbreviation boundary, a future refinement could use liblanguage's SRX
+  sentence analysis instead.
 
 ### 2.4 Rules, suggestions and ignoreRule
 
@@ -386,6 +396,14 @@ a private headless `soffice` with a UNO socket, and checks:
   - English: `IT_IS` on `Its` → `It's` (red).
 - **UTF-16 conversion:** an error after an emoji (`Hola 😀 Capitulo 3.`)
   starts at UTF-16 offset 8.
+- **Sentence ranges:** for a two-sentence paragraph, a call for the first
+  sentence returns only its error and reports `nBehindEndOfSentencePosition`
+  at the sentence end and `nStartOfNextSentencePosition` after the space; a
+  call for the second sentence returns only its errors with absolute paragraph
+  offsets.
+- **Mixed languages:** the same paragraph checked with `es-ES` for its first
+  sentence and `en-US` for its second returns the Spanish rule only for the
+  first range and the English rule only for the second range.
 - **Spelling skip:** texts with misspellings produce no spelling errors
   because the proofreader passes `include_spelling=False`, while grammar
   errors still appear.
@@ -402,8 +420,11 @@ a private headless `soffice` with a UNO socket, and checks:
   `es-MX`, `es`, `gl-ES`, `gl`, `it-IT`, `it`, `da-DK`, `da`, `sk-SK`, `sk`,
   `en-US`, `en-GB` and `en`.
 - **Writer:** hidden Writer documents with the corresponding `CharLocale`
-  return the expected errors through `ProofreadingIterator.checkSentenceAtPosition`
-  in all six languages; `startProofreading` marks paragraphs checked.
+  return the expected errors through
+  `ProofreadingIterator.checkSentenceAtPosition` in all six languages. For a
+  two-sentence Spanish document, the first sentence returns one error and the
+  second returns its two diacritics errors with absolute paragraph spans;
+  `startProofreading` marks the paragraph checked.
 
 Expected final output: `ALL TESTS PASSED`.
 
@@ -441,53 +462,47 @@ with `ll_check`).
 
 Known limitations:
 
-1. **Sentence contract and long paragraphs:** whole-paragraph checking works on
-   LO 26.2 and matches the built-in checker, but the `XProofreader` contract
-   asks errors to be limited to the current sentence. The latest liblanguage
-   optimisations cut English checks from ~1.4 s to ~130 ms for an 8-sentence
-   paragraph, so this is much less urgent; sentence-by-sentence checking (using
-   `nSuggestedBehindEndOfSentencePosition`) remains a candidate for very long
-   paragraphs or further responsiveness improvements.
-2. **Spelling integration:** the extension sets `include_spelling=False`, so
+1. **Spelling integration:** the extension sets `include_spelling=False`, so
    liblanguage's speller is not run and Writer continues to spell-check with
    Hunspell. liblanguage 0.2.0 now exposes a public speller for Spanish and
    English (checks, suggestions, add/ignore/prohibit words); using it in
    LibreOffice would mean implementing `XSpellChecker`, which is optional
    future work rather than a performance limitation.
-3. **Persistent options:** no options dialog or persistent configuration for
+2. **Persistent options:** no options dialog or persistent configuration for
    enabling/disabling rules or categories, or for rules with `default="off"`
    (excluded by default). `ignoreRule` is session-only. A future options page
    could follow the Lightproof/Grammalecte pattern (`OptionsDialog.xcs/.xcu` +
    `XContainerWindowEventHandler`) or a per-user JSON file, mapping to
    `CheckOptions(rules=...)` / `ignoreRule`.
-4. **Mixed-language paragraphs:** the proofreader checks the whole paragraph
-   using the locale of the current sentence; mixed-language paragraphs may get
-   rules applied to the wrong language portions.
-5. **Field/footnote granularity:** only marker start positions are available,
+3. **Field/footnote granularity:** only marker start positions are available,
    not expanded field lengths.
-6. **Unused proofreading properties:** `LineType` (underline style),
+4. **Unused proofreading properties:** `LineType` (underline style),
    `FullCommentURL`, `SortedTextId`, `DocumentElementsCount` and spelling via
    `isSpellChecker` are not used.
-7. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
+5. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
    binaries, no Flatpak/Snap verification, no CI, no release/update metadata.
-   Source license for this repository still to be selected; upstream data
-   licenses (LGPL-2.1, Apache-2.0) must be preserved.
-8. **Visual GUI verification:** headless tests validate real Writer
-   processing, colours as properties, and the native proofreading paths; a
-   manual GUI smoke test (underlines/colours, context menu, apply suggestion,
-   ignore rule, *Writing Aids*) is still worthwhile.
+   The extension code is intended to be LGPL-2.1-or-later (`LICENSE` and
+   notice files still to be added); upstream data licenses (LGPL-2.1-or-later,
+   Apache-2.0) must be preserved.
+6. **Visual GUI verification:** headless tests validate real Writer
+   processing, colours as properties, sentence-ranged proofreading and the
+   native proofreading paths; a manual GUI smoke test (underlines/colours,
+   context menu, apply suggestion, ignore rule, *Writing Aids*) is still
+   worthwhile.
 
 Suggested next steps:
 
-1. Improve English responsiveness: sentence-by-sentence checking or paragraph
-   size strategy; benchmark inside Writer.
-2. Add persistent options/rule filtering. liblanguage 0.2.0 already provides
+1. Add persistent options/rule filtering. liblanguage 0.2.0 already provides
    language/rule/category introspection and include/exclude rule and category
    options, so an options UI can be built on top without further C API work.
-3. Add platform builds, CI, license and release metadata; optionally split the
-   single-file `.llpack` language bundles into separate downloadable packages.
-4. Evaluate a native C++ UNO component if Python/UNO provider requirements or
+2. Add platform builds, CI, license/notices and release metadata; optionally
+   split the single-file `.llpack` language bundles into separate downloadable
+   packages.
+3. Evaluate a native C++ UNO component if Python/UNO provider requirements or
    performance become blockers.
+4. Manual GUI smoke test and profile inside Writer; optionally use
+   liblanguage's analysis API for SRX sentence boundaries if Writer's
+   `BreakIterator` boundary differs on abbreviations.
 
 ## 6. References
 

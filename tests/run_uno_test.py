@@ -7,10 +7,11 @@ headless soffice instance with a UNO socket, and verifies:
 
 1. the Python UNO component can be instantiated directly and reports the
    expected metadata/locales;
-2. doProofreading returns liblanguage matches with correct UTF-16 offsets
-   (including after a non-BMP emoji), suggestions, LineColor properties and
-   ignoreRule/resetIgnoreRules in English, Spanish, Galician, Italian, Danish
-   and Slovak;
+2. doProofreading checks a Writer sentence range with liblanguage's
+   check_sentence, returns UTF-16 offsets relative to the whole paragraph
+   (including after a non-BMP emoji), suggestions, LineColor properties,
+   sentence boundaries, mixed-language ranges and ignoreRule/resetIgnoreRules
+   in English, Spanish, Galician, Italian, Danish and Slovak;
 3. synthetic Morfologik spelling rules and errors crossing field/footnote
    markers are filtered;
 4. the language service manager sees the proofreader and selects it for all
@@ -145,6 +146,51 @@ def test_component(ctx):
             check("Capítulo" in error.aSuggestions, "Capítulo suggestion")
             check(line_color(error) == 0xFF0000, "misspelling color")
     print("Spanish doProofreading OK (%d errors)" % len(errors))
+
+    # Writer sends one range per sentence; errors must stay inside it and
+    # offsets must be relative to the whole paragraph.
+    multi_text = "LA semana pasada no vino. El niño Capitulo 3 es malo."
+    first_sentence = "LA semana pasada no vino."
+    first_end = utf16_len(first_sentence)
+    first_res = proofreader.doProofreading(
+        "doc-multi", multi_text, Locale("es", "ES", ""), 0, first_end, ())
+    first_ids = [e.aRuleIdentifier for e in first_res.aErrors]
+    check(first_ids == ["MAYUSCULAS_INICIO_FRASE"],
+          "first sentence errors: %r" % first_ids)
+    check(first_res.nBehindEndOfSentencePosition == first_end,
+          "first sentence behind-end: %d != %d" % (
+              first_res.nBehindEndOfSentencePosition, first_end))
+    check(first_res.nStartOfNextSentencePosition == first_end + 1,
+          "first sentence next-start: %d" % first_res.nStartOfNextSentencePosition)
+    second_start = first_res.nStartOfNextSentencePosition
+    second_res = proofreader.doProofreading(
+        "doc-multi", multi_text, Locale("es", "ES", ""), second_start,
+        utf16_len(multi_text), ())
+    second_by_id = {e.aRuleIdentifier: e for e in second_res.aErrors}
+    check("DIACRITICS_01" in second_by_id,
+          "second sentence missing diacritics: %r" % list(second_by_id))
+    check("MAYUSCULAS_INICIO_FRASE" not in second_by_id,
+          "second sentence leaked first-sentence rule")
+    cap_error = second_by_id["DIACRITICS_01"]
+    check(slice_utf16(multi_text, cap_error.nErrorStart, cap_error.nErrorLength)
+          == "Capitulo", "second sentence absolute span")
+    print("multi-sentence range proofreading OK")
+
+    mixed_text = "LA semana pasada no vino. Its a beautiful day."
+    es_res = proofreader.doProofreading(
+        "doc-mixed", mixed_text, Locale("es", "ES", ""), 0, first_end, ())
+    es_ids = [e.aRuleIdentifier for e in es_res.aErrors]
+    check(es_ids == ["MAYUSCULAS_INICIO_FRASE"],
+          "mixed Spanish sentence errors: %r" % es_ids)
+    en_res = proofreader.doProofreading(
+        "doc-mixed", mixed_text, Locale("en", "US", ""),
+        es_res.nStartOfNextSentencePosition, utf16_len(mixed_text), ())
+    en_ids = [e.aRuleIdentifier for e in en_res.aErrors]
+    check(en_ids == ["IT_IS"], "mixed English sentence errors: %r" % en_ids)
+    en_error = en_res.aErrors[0]
+    check(slice_utf16(mixed_text, en_error.nErrorStart, en_error.nErrorLength)
+          == "Its", "mixed English span")
+    print("mixed-language sentence proofreading OK")
 
     # Non-BMP character before the error: UTF-8 bytes and UTF-16 units differ.
     emoji_text = "Hola 😀 Capitulo 3."
@@ -323,10 +369,22 @@ def test_writer(ctx):
         result = proofreading_iterator.checkSentenceAtPosition(
             doc, paragraph, ptext, Locale("es", "ES", ""), 0, len(ptext), 0)
         errors = list(result.aErrors)
-        check(len(errors) == 3, "expected 3 Writer errors, got %d" % len(errors))
-        check([e.aRuleIdentifier for e in errors][0] == "MAYUSCULAS_INICIO_FRASE",
-              "Writer error rule order")
-        print("Writer checkSentenceAtPosition OK (%d errors)" % len(errors))
+        check(len(errors) == 1, "expected 1 Writer error in first sentence, got %d" % len(errors))
+        check(errors[0].aRuleIdentifier == "MAYUSCULAS_INICIO_FRASE",
+              "Writer first-sentence rule")
+        print("Writer checkSentenceAtPosition OK (first sentence, %d error)" % len(errors))
+
+        cap_pos = utf16_len(sample[:sample.index("Capitulo")])
+        result2 = proofreading_iterator.checkSentenceAtPosition(
+            doc, paragraph, ptext, Locale("es", "ES", ""), 0, len(ptext), cap_pos)
+        errors2 = list(result2.aErrors)
+        check(len(errors2) == 2, "expected 2 Writer errors in second sentence, got %d" % len(errors2))
+        check({e.aRuleIdentifier for e in errors2} == {"DIACRITICS_01", "DIACRITICS_02"},
+              "Writer second-sentence rules")
+        for error in errors2:
+            check(slice_utf16(ptext, error.nErrorStart, error.nErrorLength) == "Capitulo",
+                  "Writer second-sentence absolute span")
+        print("Writer checkSentenceAtPosition OK (second sentence, %d errors)" % len(errors2))
 
         check(not paragraph.isChecked(PROOFREADING), "paragraph unexpectedly checked")
         proofreading_iterator.startProofreading(doc, doc)
