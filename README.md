@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.3.6, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.3.7, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -16,11 +16,17 @@ Python 3.14 / `libreoffice-pyuno`).
 - **Native Writer integration:** implements `XProofreader` /
   `XSupportedLocales` and uses the standard UNO proofreading interface.
 - **Six languages:** English, Spanish, Galician, Italian, Danish and Slovak.
-  Supported languages are discovered from the bundled data packs
-  (`data/<code>/grammar.xml`), and the build script probes the compiled
-  liblanguage library so only loadable packs are packaged. Adding a language
-  with a complete data pack and C loader does not require changing the
-  extension.
+  Supported languages are discovered from the bundled packs (`data/<code>/`)
+  and the build script probes the compiled liblanguage library so only
+  loadable packs are packaged. Adding a language with a complete data pack and
+  C loader does not require changing the extension.
+- **Single-file language bundles:** each language is packaged with
+  `ll-data bundle` as a `language.llpack` bundle (compiled grammar and
+  disambiguation packs, dictionaries, OpenNLP models, SRX, wordlists,
+  embedded licenses and a `manifest.json` with language/license/provenance/
+  source). Upstream `LICENSE-*`/`NOTICE-*` files are also kept beside each
+  bundle in the `.oxt`; if `ll-data` is unavailable the build falls back to
+  copying raw data.
 - **Correct UTF-16 offsets:** liblanguage reports UTF-8 byte offsets; the
   extension converts them to the UTF-16 code-unit offsets LibreOffice expects,
   including text containing non-BMP characters (e.g. emojis).
@@ -53,7 +59,7 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.3.6) |
+| `extension/description.xml` | Extension metadata (v0.3.7) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the sibling `liblanguage` tree |
@@ -63,7 +69,9 @@ Python 3.14 / `libreoffice-pyuno`).
 ## Requirements
 
 - A built `liblanguage` checkout in `../liblanguage` (sibling directory) with
-  `build/liblanguage.so.0`, `bindings/python/liblanguage.py` and `data/`.
+  `build/liblanguage.so`, `bindings/python/liblanguage.py` and `data/`.
+  `build/ll-data` is used when present to create compressed-stored
+  `language.llpack` bundles (raw data is copied as fallback).
 - LibreOffice with Python UNO support (on Fedora: `libreoffice-pyuno`;
   `soffice`, `unopkg` and a Python 3 with `uno` available).
 - Runtime libraries used by the native liblanguage library: PCRE2
@@ -77,9 +85,12 @@ python3 tools/build_oxt.py
 python3 tests/run_uno_test.py
 ```
 
-`tools/build_oxt.py` stages the extension, copies the Python binding, the
-native library and all language packs that the compiled library can load, and
-writes `dist/liblanguage-libreoffice.oxt`. The test installs that `.oxt` into a
+`tools/build_oxt.py` stages the extension, copies the Python binding and the
+native library (current `build/liblanguage.so`), builds one
+`language.llpack` bundle per loadable language with `ll-data bundle` (stored
+uncompressed inside the ZIP; the `.oxt` ZIP itself provides compression), and
+writes `dist/liblanguage-libreoffice.oxt`. Upstream license/notice files are
+kept beside each bundle. The test installs that `.oxt` into a
 temporary LibreOffice profile, starts a private headless `soffice` instance
 with a UNO socket, and verifies:
 
@@ -136,9 +147,10 @@ menu and the native grammar dialog.
 - **Field/footnote markers:** LibreOffice only reports the start position of
   fields and footnotes, not their expanded length. Errors crossing a marker are
   skipped, but an error entirely inside expanded field text could still pass.
-- **License:** the source license for this extension is still to be chosen.
-  Bundled upstream data keeps its own licenses (LanguageTool / pos-dict
-  LGPL-2.1; OpenNLP and AvsAn data Apache-2.0).
+- **License:** extension code is intended to be LGPL-2.1-or-later; a `LICENSE`
+  file and third-party notices still need to be added to the repository before
+  publication. Bundled upstream data keeps its own licenses (LanguageTool /
+  pos-dict LGPL-2.1-or-later; OpenNLP and AvsAn data Apache-2.0).
 
 ## Documentation
 

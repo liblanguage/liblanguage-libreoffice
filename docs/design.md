@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.3.6**.
+Extension **v0.3.7**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -98,8 +98,9 @@ Consequences:
 ### 1.4 Locales and language discovery
 
 `ll_proofreader.py` discovers supported languages at import time by scanning
-`data/<code>/grammar.xml` in the bundled extension directory. The build script
-only packages packs that the compiled native library can actually load
+`data/<code>/` in the bundled extension directory for a `language.llpack`
+bundle (or raw `grammar.xml` when the build fell back to raw data). The build
+script only packages packs that the compiled native library can actually load
 (`ll_engine_load_language` probe), so a work-in-progress data directory in the
 liblanguage tree is never advertised.
 
@@ -339,21 +340,30 @@ interactive use.
 - **Cross-platform:** `tools/build_oxt.py` currently assumes `.so`; Windows
   (`.dll`) and macOS (`.dylib`) require platform builds and platform metadata
   in `description.xml`/manifest. The Python code and binding are portable.
-- **Data packs:** `tools/build_oxt.py` probes the compiled library with
-  `ll_engine_load_language` and packages the packs it can load:
+- Data packs and bundles: `tools/build_oxt.py` probes the compiled library
+  with `ll_engine_load_language`, then runs
+  `build/ll-data bundle <data-dir> <out>/language.llpack` for each loadable
+  language (compiled grammar/disambiguation packs, dictionaries, OpenNLP
+  models, SRX, wordlists, license files and an auto-generated `manifest.json`
+  with language/provenance/license/source). Bundles are stored uncompressed
+  inside the `.oxt` because the `.oxt` itself is a deflate ZIP; this avoids
+  double compression and loads faster. Upstream `LICENSE-*`/`NOTICE-*` files
+  are also copied next to each bundle so they are visible in the extracted
+  extension. If `ll-data` (or optional zlib) is unavailable, the build falls
+  back to copying the raw language directory.
 
-  | Pack | Size | Notes |
-  |---|---:|---|
-  | `en` | ~25 MB | English rules, dictionaries, OpenNLP models, AvsAn (Apache-2.0) |
-  | `es` | ~9 MB | Spanish + English auxiliary data (LGPL-2.1) |
-  | `gl` | 7.5 MB | Galician (LGPL-2.1) |
-  | `it` | 1.1 MB | Italian (LGPL-2.1) |
-  | `da` | 948 KB | Danish (LGPL-2.1) |
-  | `sk` | 3.7 MB | Slovak (LGPL-2.1) |
+  | Pack | Raw data | Stored `.llpack` | Notes |
+  |---|---:|---:|---|
+  | `en` | ~25 MB | ~21 MB | English rules, dictionaries, OpenNLP models, AvsAn (Apache-2.0) |
+  | `es` | ~9 MB | 7.7 MB | Spanish + English auxiliary data (LGPL-2.1-or-later) |
+  | `gl` | 7.5 MB | 7.4 MB | Galician (LGPL-2.1-or-later) |
+  | `it` | 1.1 MB | 1.1 MB | Italian (LGPL-2.1-or-later) |
+  | `da` | 948 KB | 881 KB | Danish (LGPL-2.1-or-later) |
+  | `sk` | 3.7 MB | 3.6 MB | Slovak (LGPL-2.1-or-later) |
 
-  The resulting `.oxt` is ~23.6 MB (~22.5 MiB) compressed and ~48 MB
-  extracted. `description.xml` declares `LibreOffice 7.0+` as minimum; only
-  26.2 has been tested.
+  The resulting `.oxt` is ~23.5 MB (~22.5 MiB) compressed; extracted it holds
+  the stored bundles plus the native library. `description.xml` declares
+  `LibreOffice 7.0+` as minimum; only 26.2 has been tested.
 
 ## 4. Verification and benchmarks
 
@@ -384,6 +394,10 @@ a private headless `soffice` with a UNO socket, and checks:
   field keeps normal text errors and respects the marker.
 - **Session rules:** `ignoreRule` removes a rule; `resetIgnoreRules` restores
   it.
+- **Bundles and tests:** the build packages every language as a
+  `language.llpack` bundle (compiled rule packs, dictionaries, models, SRX,
+  wordlists, licenses, manifest); tests load all six languages from those
+  staged bundles inside the installed `.oxt`.
 - **Service manager:** the proofreader is listed and configured for `es-ES`,
   `es-MX`, `es`, `gl-ES`, `gl`, `it-IT`, `it`, `da-DK`, `da`, `sk-SK`, `sk`,
   `en-US`, `en-GB` and `en`.
@@ -401,8 +415,8 @@ and rule-index optimisations:
 
 | Operation | Time |
 |---|---:|
-| Load `es` / `en` | ~228 ms / ~554 ms |
-| Load `gl` / `it` / `da` / `sk` | ~33 / 7 / 7 / 12 ms |
+| Load `es` / `en` (raw data / bundle) | ~228 / ~554 ms raw; ~209 / ~444 ms stored bundle |
+| Load `gl` / `it` / `da` / `sk` (bundle) | ~40 / 8 / 8 / 17 ms |
 | `es`, 162-char example (6 errors) | ~10.7 ms |
 | `es`, 53-char sentence (3 errors) | ~4.7 ms |
 | `es`, 46 chars with spelling errors (default → `include_spelling=False`) | ~69.5 ms → ~2.8 ms |
@@ -470,7 +484,8 @@ Suggested next steps:
 2. Add persistent options/rule filtering. liblanguage 0.2.0 already provides
    language/rule/category introspection and include/exclude rule and category
    options, so an options UI can be built on top without further C API work.
-3. Add platform builds, CI, license and release metadata.
+3. Add platform builds, CI, license and release metadata; optionally split the
+   single-file `.llpack` language bundles into separate downloadable packages.
 4. Evaluate a native C++ UNO component if Python/UNO provider requirements or
    performance become blockers.
 

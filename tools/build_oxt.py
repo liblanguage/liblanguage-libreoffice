@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -23,7 +24,26 @@ EXTENSION_DIR = ROOT / "extension"
 # ctypes module liblanguage.py from the same directory and would otherwise
 # mistake the C library for a Python extension module.
 BINDING_FILE = Path("bindings/python/liblanguage.py")
-NATIVE_LIBRARY = Path("build/liblanguage.so.0")  # symlink resolved before copy
+NATIVE_LIBRARY = Path("build/liblanguage.so")  # symlink; resolve to current SOVERSION
+LL_DATA_TOOL = Path("build/ll-data")
+
+# Metadata embedded in each language.llpack manifest (license texts are also
+# copied next to the bundle into the extension package).
+_LT_SOURCE = "https://github.com/languagetool-org/languagetool"
+BUNDLE_METADATA = {
+    "es": ("LGPL-2.1-or-later",
+           "LanguageTool Spanish data, spanish-pos-dict and english-pos-dict",
+           _LT_SOURCE),
+    "gl": ("LGPL-2.1-or-later", "LanguageTool Galician data and dictionaries", _LT_SOURCE),
+    "it": ("LGPL-2.1-or-later", "LanguageTool Italian data and dictionaries", _LT_SOURCE),
+    "da": ("LGPL-2.1-or-later", "LanguageTool Danish data and dictionary", _LT_SOURCE),
+    "sk": ("LGPL-2.1-or-later", "LanguageTool Slovak data and dictionaries", _LT_SOURCE),
+    "en": ("LGPL-2.1-or-later AND Apache-2.0",
+           "LanguageTool English data, pos-dicts, OpenNLP models and AvsAn data",
+           _LT_SOURCE),
+}
+_DEFAULT_BUNDLE_METADATA = (
+    "LGPL-2.1-or-later", "liblanguage language data", _LT_SOURCE)
 
 
 def discover_data_dirs(data_root: Path) -> list[str]:
@@ -80,6 +100,52 @@ def copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst)
 
 
+def copy_license_files(src_dir: Path, dst_dir: Path) -> None:
+    """Keep upstream license/notice texts visible beside the binary bundle."""
+    for item in sorted(src_dir.iterdir()):
+        if item.is_file() and (item.name.startswith("LICENSE")
+                               or item.name.startswith("NOTICE")):
+            shutil.copy2(item, dst_dir / item.name)
+
+
+def stage_language_data(liblanguage_root: Path, native: Path, code: str,
+                        data_root: Path, dest_dir: Path) -> bool:
+    """Stage one language as a compressed .llpack bundle when ll-data works.
+
+    Returns True if a bundle was written, False if the caller should fall back
+    to copying the raw data directory.
+    """
+    src_dir = data_root / code
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    ll_data = liblanguage_root / LL_DATA_TOOL
+    if not ll_data.is_file():
+        return False
+    bundle = dest_dir / "language.llpack"
+    license_text, provenance, source = BUNDLE_METADATA.get(code, _DEFAULT_BUNDLE_METADATA)
+    # The .oxt is already a deflate-compressed ZIP, so store the bundle
+    # uncompressed inside it (compressing the bundle first would double-
+    # compress and slightly grow the package). Standalone bundle downloads can
+    # be created separately with --compress.
+    cmd = [
+        str(ll_data), "bundle", str(src_dir), str(bundle),
+        "--language", code, "--license", license_text,
+        "--provenance", provenance, "--source", source,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"ll-data bundle failed for {code!r}: {result.stderr.strip()}; "
+              "using raw data", file=sys.stderr)
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        return False
+    copy_license_files(src_dir, dest_dir)
+    if not library_can_load(native, code, dest_dir):
+        print(f"bundle for {code!r} could not be loaded; using raw data",
+              file=sys.stderr)
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        return False
+    return True
+
+
 def stage(liblanguage_root: Path, stage_dir: Path) -> None:
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
@@ -112,7 +178,11 @@ def stage(liblanguage_root: Path, stage_dir: Path) -> None:
     data_dst = stage_dir / "data"
     data_dst.mkdir()
     for lang in data_dirs:
-        copy_tree(data_root / lang, data_dst / lang)
+        dest = data_dst / lang
+        if not stage_language_data(liblanguage_root, native, lang, data_root, dest):
+            copy_tree(data_root / lang, dest)
+        else:
+            print(f"bundled {lang} ({dest / 'language.llpack'})")
 
     # Strip Python caches if present.
     for cache in stage_dir.rglob("__pycache__"):

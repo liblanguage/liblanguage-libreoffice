@@ -7,9 +7,10 @@ next to this module.  The component checks the whole paragraph once per
 callback (like LibreOffice's built-in LanguageToolGrammarChecker and
 Grammalecte do) and reports UTF-16 based error spans.
 
-Supported languages are discovered from the bundled data packs under
-data/<code>/grammar.xml (the build script packages only packs whose C loader
-is compiled into liblanguage: currently English, Spanish, Galician, Italian,
+Supported languages are discovered from the bundled language packs under
+data/<code>/ (language.llpack bundles produced with ll-data, or raw
+grammar.xml data; the build script only packages packs whose C loader is
+compiled into liblanguage: currently English, Spanish, Galician, Italian,
 Danish and Slovak).  Errors are coloured via the LineColor property (red for
 spelling/diacritics, blue for typography/punctuation, orange for grammar) and
 errors overlapping field/footnote markers passed in aProperties are skipped.
@@ -77,7 +78,10 @@ def _discover_language_codes():
     codes = [
         name for name in names
         if name.isalpha() and name.islower()
-        and os.path.isfile(os.path.join(DATA_ROOT, name, "grammar.xml"))
+        and (
+            os.path.isfile(os.path.join(DATA_ROOT, name, "grammar.xml"))
+            or os.path.isfile(os.path.join(DATA_ROOT, name, "language.llpack"))
+        )
     ]
     return tuple(codes) if codes else ("es", "gl")
 
