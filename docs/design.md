@@ -414,9 +414,13 @@ first-token/POS rule index internally.
 - **Cross-platform:** `tools/build_oxt.py` currently assumes `.so`; Windows
   (`.dll`) and macOS (`.dylib`) require platform builds and platform metadata
   in `description.xml`/manifest. The Python code and binding are portable.
-- Data packs and bundles: `tools/build_oxt.py` probes the compiled library
-  with `ll_engine_load_language`, verifies `data/<lang>/manifest.json` with
-  `scripts/lt_data.py verify` when present, then runs
+- Data packs and bundles: raw data now comes from the companion
+  `liblanguage-data` snapshot (`data-2026.12`), fetched into liblanguage's
+  ignored `data/` directory by `scripts/fetch_data.py`; `tools/build_oxt.py`
+  resolves `../liblanguage/data` first, then the sibling
+  `../liblanguage-data/data` (or `--data-root`). It probes the compiled
+  library with `ll_engine_load_language`, verifies each
+  `data/<lang>/manifest.json` (size and SHA-256 of every file) and then runs
   `build/ll-data bundle <data-dir> <out>/language.llpack` for each loadable
   language (compiled grammar/disambiguation packs, dictionaries, OpenNLP
   models, SRX, wordlists, license files and an auto-generated `manifest.json`

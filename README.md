@@ -90,9 +90,12 @@ Python 3.14 / `libreoffice-pyuno`).
 ## Requirements
 
 - A built `liblanguage` checkout in `../liblanguage` (sibling directory) with
-  `build/liblanguage.so`, `bindings/python/liblanguage.py` and `data/`.
-  `build/ll-data` is used when present to create compressed-stored
-  `language.llpack` bundles (raw data is copied as fallback).
+  `build/liblanguage.so`, `bindings/python/liblanguage.py` and raw language
+  data. liblanguage no longer commits raw data: run
+  `python3 scripts/fetch_data.py` inside it (or keep the sibling
+  `../liblanguage-data` checkout / pass `--data-root`). `build/ll-data` is
+  used when present to create stored `language.llpack` bundles (raw data is
+  copied as fallback).
 - LibreOffice with Python UNO support (on Fedora: `libreoffice-pyuno`;
   `soffice`, `unopkg` and a Python 3 with `uno` available).
 - Runtime libraries used by the native liblanguage library: PCRE2
@@ -111,10 +114,10 @@ native library (current `build/liblanguage.so`), builds one
 `language.llpack` bundle per loadable language with `ll-data bundle` (stored
 uncompressed inside the ZIP; the `.oxt` ZIP itself provides compression), and
 writes `dist/liblanguage-libreoffice.oxt`. Before bundling, it verifies each
-`data/<lang>/manifest.json` with `scripts/lt_data.py verify` when available,
-and it places `LICENSE`, `LICENSE-liblanguage.txt` and
-`THIRD_PARTY_NOTICES.md` at the extension root. Upstream license/notice files
-are kept beside each bundle. The test installs that `.oxt` into a
+`data/<lang>/manifest.json` (size and SHA-256 of every file), and it places
+`LICENSE`, `LICENSE-liblanguage.txt` and `THIRD_PARTY_NOTICES.md` at the
+extension root. Upstream license/notice files are kept beside each bundle.
+The test installs that `.oxt` into a
 temporary LibreOffice profile, starts a private headless `soffice` instance
 with a UNO socket, and verifies:
 

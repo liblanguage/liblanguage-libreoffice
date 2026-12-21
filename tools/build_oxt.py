@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -83,18 +85,61 @@ def library_can_load(library_path: Path, code: str, data_dir: Path) -> bool:
         lib.ll_engine_free(engine)
 
 
-def verify_data_manifest(liblanguage_root: Path, code: str, data_dir: Path) -> None:
-    """Verify data/<code>/manifest.json when liblanguage's manifest tool exists."""
-    manifest = data_dir / "manifest.json"
-    script = liblanguage_root / "scripts/lt_data.py"
-    if not manifest.is_file() or not script.is_file():
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_data_manifest(code: str, data_dir: Path) -> None:
+    """Verify data/<code>/manifest.json (size and SHA-256 of every file)."""
+    manifest_path = data_dir / "manifest.json"
+    if not manifest_path.is_file():
         return
-    result = subprocess.run(
-        [sys.executable, str(script), "verify", str(data_dir)],
-        capture_output=True, text=True)
-    if result.returncode != 0:
-        detail = result.stderr.strip() or result.stdout.strip()
-        raise SystemExit(f"data manifest verification failed for {code!r}: {detail}")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise SystemExit(f"cannot parse data manifest for {code!r}: {exc}")
+    files = manifest.get("files", {})
+    for rel, meta in sorted(files.items()):
+        path = data_dir / rel
+        if not path.is_file():
+            raise SystemExit(f"data manifest verification failed for {code!r}: missing {rel}")
+        if path.stat().st_size != meta.get("size"):
+            raise SystemExit(f"data manifest verification failed for {code!r}: size mismatch {rel}")
+        if sha256_file(path) != meta.get("sha256"):
+            raise SystemExit(f"data manifest verification failed for {code!r}: SHA-256 mismatch {rel}")
+
+
+def resolve_data_root(liblanguage_root: Path, explicit: Path | None = None) -> Path:
+    """Locate raw language data: explicit path, liblanguage/data, or sibling data repo."""
+    candidates = []
+    if explicit is not None:
+        candidates.append(explicit)
+    candidates.extend([
+        liblanguage_root / "data",
+        liblanguage_root.parent / "liblanguage-data" / "data",
+        liblanguage_root.parent / "liblanguage-data",
+    ])
+    for root in candidates:
+        if not root.is_dir():
+            continue
+        has_language = any(
+            child.is_dir() and any(
+                (child / name).is_file()
+                for name in ("grammar.xml", "language.llpack", "manifest.json")
+            )
+            for child in root.iterdir()
+        )
+        if has_language:
+            return root
+    raise SystemExit(
+        "missing liblanguage language data under "
+        f"{liblanguage_root / 'data'} or {liblanguage_root.parent / 'liblanguage-data'}; "
+        "run `python3 scripts/fetch_data.py` in liblanguage or pass --data-root"
+    )
 
 
 def discover_language_dirs(library_path: Path, data_root: Path) -> list[str]:
@@ -168,7 +213,8 @@ def stage_language_data(liblanguage_root: Path, native: Path, code: str,
     return True
 
 
-def stage(liblanguage_root: Path, stage_dir: Path) -> None:
+def stage(liblanguage_root: Path, stage_dir: Path,
+          data_root: Path | None = None) -> None:
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True)
@@ -203,12 +249,12 @@ def stage(liblanguage_root: Path, stage_dir: Path) -> None:
     if liblanguage_license.is_file():
         shutil.copy2(liblanguage_license, stage_dir / "LICENSE-liblanguage.txt")
 
-    data_root = liblanguage_root / "data"
+    data_root = resolve_data_root(liblanguage_root, data_root)
     data_dirs = discover_language_dirs(native, data_root)
     if not data_dirs:
         raise SystemExit(f"no usable language packs found under {data_root}")
     for code in data_dirs:
-        verify_data_manifest(liblanguage_root, code, data_root / code)
+        verify_data_manifest(code, data_root / code)
     data_dst = stage_dir / "data"
     data_dst.mkdir()
     for lang in data_dirs:
@@ -242,6 +288,9 @@ def main(argv=None) -> int:
     parser.add_argument("--liblanguage", type=Path,
                         default=ROOT.parent / "liblanguage",
                         help="path to the liblanguage source checkout")
+    parser.add_argument("--data-root", type=Path, default=None,
+                        help="raw language data directory (default: liblanguage/data, "
+                             "then sibling liblanguage-data/data)")
     parser.add_argument("--out", type=Path,
                         default=ROOT / "dist" / "liblanguage-libreoffice.oxt")
     parser.add_argument("--stage-dir", type=Path,
@@ -250,7 +299,8 @@ def main(argv=None) -> int:
 
     liblanguage_root = args.liblanguage.resolve()
     stage_dir = args.stage_dir.resolve()
-    stage(liblanguage_root, stage_dir)
+    data_root = args.data_root.resolve() if args.data_root is not None else None
+    stage(liblanguage_root, stage_dir, data_root)
     make_oxt(stage_dir, args.out.resolve())
     print(f"staged in {stage_dir}")
     print(f"wrote {args.out.resolve()} ({args.out.stat().st_size} bytes)")
