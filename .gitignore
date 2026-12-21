@@ -1,5 +1,7 @@
 build/
 dist/
+.liblanguage/
+.data-repo/
 __pycache__/
 *.py[co]
 *.oxt

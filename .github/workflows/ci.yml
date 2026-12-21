@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  LL_LIBLANGUAGE_REPO: liblanguage/liblanguage
+  LL_LIBLANGUAGE_REF: v0.2.1
+  LL_DATA_REPO: liblanguage/liblanguage-data
+  LL_DATA_TAG: data-2026.12
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout liblanguage ${{ env.LL_LIBLANGUAGE_REF }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.LL_LIBLANGUAGE_REPO }}
+          ref: ${{ env.LL_LIBLANGUAGE_REF }}
+          path: .liblanguage
+
+      - name: Checkout language data ${{ env.LL_DATA_TAG }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.LL_DATA_REPO }}
+          ref: ${{ env.LL_DATA_TAG }}
+          path: .data-repo
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            libpcre2-dev libxml2-dev zlib1g-dev python3 \
+            libreoffice-writer python3-uno
+
+      - name: Build liblanguage
+        run: |
+          cmake -S .liblanguage -B .liblanguage/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build .liblanguage/build
+
+      - name: Build extension
+        run: python3 tools/build_oxt.py --liblanguage .liblanguage --data-root .data-repo/data
+
+      - name: Test extension
+        run: python3 tests/run_uno_test.py

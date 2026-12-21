@@ -81,25 +81,31 @@ Python 3.14 / `libreoffice-pyuno`).
 | `extension/description.xml` | Extension metadata (v0.5.0) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
-| `tools/build_oxt.py` | Packages the extension into an `.oxt` using the sibling `liblanguage` tree |
+| `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
 | `tests/run_uno_test.py` | Headless end-to-end test with an isolated LibreOffice profile |
+| `.github/workflows/ci.yml` | CI: builds pinned `liblanguage` + `liblanguage-data` and runs the UNO tests |
+| `.github/workflows/release.yml` | Tag-driven release (`v*`): builds, tests and publishes the `.oxt` + SHA-256 asset |
 | `docs/design.md` | Design notes, LibreOffice integration details, benchmarks and roadmap |
 | `LICENSE` | Extension source license (LGPL-2.1-or-later) |
 | `THIRD_PARTY_NOTICES.md` | Upstream component/data licenses and notices |
 
 ## Requirements
 
-- A built `liblanguage` checkout in `../liblanguage` (sibling directory) with
-  `build/liblanguage.so`, `bindings/python/liblanguage.py` and raw language
-  data. liblanguage no longer commits raw data: run
-  `python3 scripts/fetch_data.py` inside it (or keep the sibling
-  `../liblanguage-data` checkout / pass `--data-root`). `build/ll-data` is
-  used when present to create stored `language.llpack` bundles (raw data is
-  copied as fallback).
-- LibreOffice with Python UNO support (on Fedora: `libreoffice-pyuno`;
-  `soffice`, `unopkg` and a Python 3 with `uno` available).
+- The [liblanguage](https://github.com/liblanguage/liblanguage) checkout
+  (pinned for CI/releases to tag `v0.2.1`) built in `../liblanguage`, with
+  `build/liblanguage.so`, `bindings/python/liblanguage.py` and `build/ll-data`.
+- Raw language data from
+  [liblanguage-data](https://github.com/liblanguage/liblanguage-data) (pinned
+  tag `data-2026.12`), either fetched into `../liblanguage/data` with
+  `python3 scripts/fetch_data.py` or checked out as `../liblanguage-data`.
+  `tools/build_oxt.py` also accepts `--liblanguage DIR` and `--data-root DIR`.
+  Note that liblanguage itself no longer commits raw data.
+- LibreOffice with Python UNO support (on Fedora: `libreoffice-pyuno`; on
+  Ubuntu/Debian: `libreoffice-writer` and `python3-uno`; `soffice`, `unopkg`
+  and a Python 3 with `uno` available).
 - Runtime libraries used by the native liblanguage library: PCRE2
-  (`libpcre2-8`) and libxml2 (plus their usual dependencies).
+  (`libpcre2-8`) and libxml2 (plus their usual dependencies); build
+  dependencies: CMake, Ninja, pkg-config, zlib and Python 3.
 
 ## Build and test
 
@@ -136,10 +142,31 @@ with a UNO socket, and verifies:
 
 Expected final line: `ALL TESTS PASSED`.
 
+## Releases and CI
+
+Pushing a `v*` tag whose name matches `<version>` in
+`extension/description.xml` (for example `v0.5.0`) runs
+`.github/workflows/release.yml`. The workflow:
+
+1. checks out `liblanguage/liblanguage` at `v0.2.1` and
+   `liblanguage/liblanguage-data` at `data-2026.12` (both pinned in the
+   workflow `env`);
+2. builds liblanguage in Release and packages the extension with
+   `tools/build_oxt.py --liblanguage .liblanguage --data-root .data-repo/data`;
+3. runs the headless UNO test suite;
+4. publishes the GitHub Release with `liblanguage-libreoffice.oxt` and
+   `liblanguage-libreoffice.oxt.sha256`.
+
+`ci.yml` runs the same build and tests for pushes to `main` and pull requests.
+Update the pinned repository refs in both workflows when upgrading
+liblanguage or the data snapshot.
+
 ## Install in LibreOffice
 
 Close LibreOffice first, or use *Tools > Extension Manager > Add* from the
-GUI:
+GUI. Download `liblanguage-libreoffice.oxt` from
+[Releases](https://github.com/liblanguage/liblanguage-libreoffice/releases),
+or install a local build:
 
 ```console
 unopkg add dist/liblanguage-libreoffice.oxt

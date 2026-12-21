@@ -581,11 +581,15 @@ Known limitations:
    `FullCommentURL`, `SortedTextId`, `DocumentElementsCount` and spelling via
    `isSpellChecker` are not used.
 6. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
-   binaries, no Flatpak/Snap verification, no CI, no release/update metadata.
-   The extension code is LGPL-2.1-or-later (`LICENSE` and
-   `THIRD_PARTY_NOTICES.md` are included in the repository and `.oxt`);
-   upstream data licenses (LGPL-2.1-or-later, CC-BY-SA-4.0, MPL-2.0,
-   Apache-2.0) are preserved in each bundle and beside each bundle.
+   binaries and no Flatpak/Snap verification. GitHub Actions CI and a
+   tag-driven release workflow (`.github/workflows/ci.yml` and
+   `release.yml`, pinned to `liblanguage/liblanguage@v0.2.1` and
+   `liblanguage/liblanguage-data@data-2026.12`) build and test the extension
+   and publish `.oxt` + SHA-256 assets on `v*` tags. The extension code is
+   LGPL-2.1-or-later (`LICENSE` and `THIRD_PARTY_NOTICES.md` are included in
+   the repository and `.oxt`); upstream data licenses (LGPL-2.1-or-later,
+   CC-BY-SA-4.0, MPL-2.0, Apache-2.0) are preserved in each bundle and beside
+   each bundle.
 7. **Visual GUI verification:** headless tests validate real Writer
    processing, colours as properties, sentence-ranged proofreading and the
    native proofreading paths; a manual GUI smoke test (underlines/colours,
@@ -597,8 +601,8 @@ Suggested next steps:
 1. Add persistent options/rule filtering. liblanguage 0.2.0 already provides
    language/rule/category introspection and include/exclude rule and category
    options, so an options UI can be built on top without further C API work.
-2. Add platform builds, CI and release metadata; optionally split the
-   single-file `.llpack` language bundles into separate downloadable packages.
+2. Add platform builds (Windows/macOS); optionally split the single-file
+   `.llpack` language bundles into separate downloadable packages.
 3. Evaluate a native C++ UNO component if Python/UNO provider requirements or
    performance become blockers.
 4. Manual GUI smoke test and profile inside Writer; optionally use
