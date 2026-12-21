@@ -8,18 +8,27 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.3.9, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.4.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
 
 - **Native Writer integration:** implements `XProofreader` /
   `XSupportedLocales` and uses the standard UNO proofreading interface.
-- **Six languages:** English, Spanish, Galician, Italian, Danish and Slovak.
-  Supported languages are discovered from the bundled packs (`data/<code>/`)
-  and the build script probes the compiled liblanguage library so only
-  loadable packs are packaged. Adding a language with a complete data pack and
-  C loader does not require changing the extension.
+- **Seven languages plus English variants:** English (US/GB/AU/CA/NZ/ZA),
+  Spanish, Galician, Italian, Romanian, Danish and Slovak. Supported
+  languages are discovered from the bundled packs (`data/<code>/`) and the
+  build script probes the compiled liblanguage library so only loadable packs
+  are packaged. English regional locales select the corresponding liblanguage
+  variant code (`en-GB`, `en-AU`, `en-CA`, `en-NZ`, `en-ZA`; default `en`/US),
+  loading variant-specific rules and dictionaries. Adding a language with a
+  complete data pack and C loader does not require changing the extension.
+- **LanguageTool-style filtering and native rules:** the extension uses
+  liblanguage defaults (`include_picky=False`, overlapping matches cleaned via
+  rule priorities/`CleanOverlappingFilter`). liblanguage also provides
+  Java-style native rules, so generic punctuation/whitespace/casing rules
+  (`WHITESPACE_RULE`, `UPPERCASE_SENTENCE_START`, `DOUBLE_PUNCTUATION`, ...)
+  and English `EN_A_VS_AN`/`EN_WORD_COHERENCY` are reported automatically.
 - **Single-file language bundles:** each language is packaged with
   `ll-data bundle` as a `language.llpack` bundle (compiled grammar and
   disambiguation packs, dictionaries, OpenNLP models, SRX, wordlists,
@@ -66,7 +75,7 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.3.9) |
+| `extension/description.xml` | Extension metadata (v0.4.0) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the sibling `liblanguage` tree |
@@ -106,9 +115,10 @@ are kept beside each bundle. The test installs that `.oxt` into a
 temporary LibreOffice profile, starts a private headless `soffice` instance
 with a UNO socket, and verifies:
 
-- component metadata, 44 advertised locales and `hasLocale()`;
-- direct proofreading in all six languages, including suggestions and colours,
-  UTF-16 offsets with emoji, sentence boundaries, mixed-language sentences and
+- component metadata, 47 advertised locales and `hasLocale()`;
+- direct proofreading in all seven languages plus the English GB variant,
+  including suggestions and colours, native rules, UTF-16 offsets with emoji,
+  sentence boundaries, mixed-language sentences and
   `ignoreRule`/`resetIgnoreRules` (persisted across component instances);
 - skipping the synthetic spelling rule via
   `CheckOptions(include_spelling=False)` (no spelling errors returned);
@@ -116,7 +126,7 @@ with a UNO socket, and verifies:
   document with a page-number field;
 - service-manager discovery/configuration for all supported languages;
 - Writer `ProofreadingIterator.checkSentenceAtPosition()` per sentence and
-  `startProofreading()` in all six languages.
+  `startProofreading()` in all supported languages and the GB variant.
 
 Expected final line: `ALL TESTS PASSED`.
 
@@ -145,11 +155,12 @@ menu and the native grammar dialog.
 - **No options UI yet:** ignored rules persist (`ignoreRule` state is saved),
   but there is no dialog for enabling/disabling rules or categories, or for
   rules with `default="off"` (liblanguage API supports it; UI pending).
-- **English performance:** English is still the heaviest language (5,572
-  rules plus OpenNLP models), though liblanguage's fast-regex/matcher work and
-  first-token/POS rule index brought it to roughly 0.55 s lazy load, ~5.7 ms
-  for a 20-character sentence, ~11 ms for a 73-character sentence and ~88 ms
-  for a 592-character paragraph (8 sentences, `include_spelling=False`).
+- **English performance:** English is still the heaviest language (5,627
+  rules in the default/US variant plus OpenNLP models), though liblanguage's
+  fast-regex/matcher work and first-token/POS rule index keep checks
+  interactive (approximately ~0.55 s lazy load, ~6–25 ms for a short sentence
+  and ~90–115 ms for a 592-character paragraph with 8 sentences,
+  `include_spelling=False`; timings vary with machine load).
   Checks are sentence-scoped (Writer calls the proofreader per sentence range),
   and the LRU cache stores parsed sentences; typing in one sentence re-checks
   that sentence when Writer calls it, while the rest can stay cached. See
@@ -162,6 +173,10 @@ menu and the native grammar dialog.
 - **Field/footnote markers:** LibreOffice only reports the start position of
   fields and footnotes, not their expanded length. Errors crossing a marker are
   skipped, but an error entirely inside expanded field text could still pass.
+- **Java rules:** generic native rules, English `EN_A_VS_AN` and
+  `EN_WORD_COHERENCY` come from liblanguage; many other LanguageTool Java
+  rules (word repetition, style, n-gram, remote/AI, some variants) are still
+  pending per `liblanguage/docs/08-java-rules.md`.
 - **License:** extension code is LGPL-2.1-or-later; `LICENSE`,
   `LICENSE-liblanguage.txt` and `THIRD_PARTY_NOTICES.md` are included in the
   `.oxt`. Bundled upstream data keeps its own licenses (LanguageTool /

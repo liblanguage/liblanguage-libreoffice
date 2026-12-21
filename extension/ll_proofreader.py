@@ -10,8 +10,9 @@ relative to the whole paragraph.
 Supported languages are discovered from the bundled language packs under
 data/<code>/ (language.llpack bundles produced with ll-data, or raw
 grammar.xml data; the build script only packages packs whose C loader is
-compiled into liblanguage: currently English, Spanish, Galician, Italian,
-Danish and Slovak).  Errors are coloured via the LineColor property (red for
+compiled into liblanguage: English with its regional variants, Spanish,
+Galician, Italian, Romanian, Danish and Slovak).  Errors are coloured via the
+LineColor property (red for
 spelling/diacritics, blue for typography/punctuation, orange for grammar) and
 errors overlapping field/footnote markers passed in aProperties are skipped.
 The check uses liblanguage's CheckOptions(include_spelling=False,
@@ -68,6 +69,19 @@ _LANGUAGE_REGIONS = {
     "da": ("DK", "GL"),
     "sk": ("SK",),
     "en": ("US", "GB", "AU", "CA", "NZ", "IE", "ZA", "IN", "SG"),
+    "ro": ("RO", "MD"),
+}
+
+# English regional variants loaded by liblanguage. Other English locales use
+# the base "en" code (US default rules/dictionary).
+_LANGUAGE_VARIANTS = {
+    "en": {
+        "GB": "en-GB",
+        "AU": "en-AU",
+        "CA": "en-CA",
+        "NZ": "en-NZ",
+        "ZA": "en-ZA",
+    },
 }
 
 
@@ -138,6 +152,17 @@ def _log(message):
 def _language_code(locale):
     language = (getattr(locale, "Language", "") or "").lower()
     return _LANG_CODES.get(language)
+
+
+def _check_language_code(locale):
+    """Return the engine language/variant code for proofreading *locale*."""
+    language = (getattr(locale, "Language", "") or "").lower()
+    base = _LANG_CODES.get(language)
+    if not base:
+        return None
+    country = (getattr(locale, "Country", "") or "").upper()
+    variant = _LANGUAGE_VARIANTS.get(language, {}).get(country)
+    return variant or base
 
 
 def _utf16_length(text):
@@ -272,7 +297,8 @@ def _line_color(match):
     category = (match.category_id or "").upper()
     if match_type in ("misspelling", "typo", "typos", "spelling") or category in _SPELLING_CATEGORIES:
         return _COLOR_MISSPELLING
-    if match_type in ("style", "typographical") or category in _TYPOGRAPHY_CATEGORIES:
+    if (match_type in ("style", "typographical", "locale-violation")
+            or category in _TYPOGRAPHY_CATEGORIES):
         return _COLOR_TYPOGRAPHY
     return _COLOR_GRAMMAR
 
@@ -428,7 +454,7 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
         result.nBehindEndOfSentencePosition = text_len
         result.nStartOfNextSentencePosition = text_len
 
-        code = _language_code(locale)
+        code = _check_language_code(locale)
         if not code or not text:
             return result
 

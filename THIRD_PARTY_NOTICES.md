@@ -20,8 +20,8 @@ manifests).
 
 - LanguageTool grammar rules, disambiguation rules, multiword/spelling
   lists, SRX segmentation rules, dictionaries and related resources for
-  Spanish, Galician, Italian, Danish, Slovak and English:
-  **LGPL-2.1-or-later**.
+  Spanish, Galician, Italian, Romanian, Danish, Slovak and English
+  (including regional variant extras): **LGPL-2.1-or-later**.
 - Spanish POS dictionary (`spanish-pos-dict`) and English POS dictionary
   (`english-pos-dict`): **LGPL-2.1-or-later**.
 - Source: <https://github.com/languagetool-org/languagetool>
@@ -34,6 +34,8 @@ manifests).
 - Apache OpenNLP 1.5 tokenizer/POS/chunker models in `data/en`
   (`token.model`, `pos.model`, `chunker.model`): **Apache License 2.0**.
 - `data/en/LICENSE-OpenNLP.txt` and `data/en/NOTICE-OpenNLP.txt` are preserved.
+- English regional variant data (`data/en/en-GB`, `en-AU`, `en-CA`, `en-NZ`
+  and variant dictionaries/style resources): LGPL-2.1-or-later.
 - AvsAn data (`data/en/det_a.txt`, `data/en/det_an.txt`): Apache-2.0 per
   liblanguage's data provenance; see the upstream LanguageTool resources.
 

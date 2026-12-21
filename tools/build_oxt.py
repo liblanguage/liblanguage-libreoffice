@@ -39,7 +39,10 @@ BUNDLE_METADATA = {
     "da": ("LGPL-2.1-or-later", "LanguageTool Danish data and dictionary", _LT_SOURCE),
     "sk": ("LGPL-2.1-or-later", "LanguageTool Slovak data and dictionaries", _LT_SOURCE),
     "en": ("LGPL-2.1-or-later AND Apache-2.0",
-           "LanguageTool English data, pos-dicts, OpenNLP models and AvsAn data",
+           "LanguageTool English data/variants, pos-dicts, OpenNLP models and AvsAn data",
+           _LT_SOURCE),
+    "ro": ("LGPL-2.1-or-later",
+           "LanguageTool Romanian data, FSA5 dictionaries and ro_RO speller",
            _LT_SOURCE),
 }
 _DEFAULT_BUNDLE_METADATA = (

@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.3.9**.
+Extension **v0.4.0**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -104,17 +104,24 @@ script only packages packs that the compiled native library can actually load
 (`ll_engine_load_language` probe), so a work-in-progress data directory in the
 liblanguage tree is never advertised.
 
-`getLocales()` currently advertises **44 locales**:
+`getLocales()` currently advertises **47 locales**:
 
-- plain `es`, `gl`, `it`, `da`, `sk`, `en`;
+- plain `es`, `gl`, `it`, `da`, `sk`, `en`, `ro`;
 - 21 regional Spanish variants (`es-ES`, `es-MX`, ...);
-- `gl-ES`, `it-IT`/`it-CH`/`it-SM`/`it-VA`, `da-DK`/`da-GL`, `sk-SK`;
+- `gl-ES`, `it-IT`/`it-CH`/`it-SM`/`it-VA`, `da-DK`/`da-GL`, `sk-SK`,
+  `ro-RO`/`ro-MD`;
 - `en-US`/`en-GB`/`en-AU`/`en-CA`/`en-NZ`/`en-IE`/`en-ZA`/`en-IN`/`en-SG`.
 
-`hasLocale()` accepts any country/region for those languages. Including the
-plain locales also populates the `es`/`gl`/`it`/`da`/`sk`/`en` keys in
-`GrammarCheckerList`, which makes BCP-47 fallbacks work for any regional
+`hasLocale()` accepts any country/region for those base languages. Including
+the plain locales also populates the `es`/`gl`/`it`/`da`/`sk`/`en`/`ro` keys
+in `GrammarCheckerList`, which makes BCP-47 fallbacks work for any regional
 variant.
+
+`_check_language_code()` selects liblanguage's English regional variant codes:
+`en-GB`, `en-AU`, `en-CA`, `en-NZ` and `en-ZA` for those countries, and the
+base `en` code (US rules/dictionary) otherwise. The Python binding resolves
+variant codes to the bundled `data/en` pack; liblanguage then loads the
+variant's grammar/style extras and speller dictionary.
 
 ### 1.5 Writer proofreading flow
 
@@ -250,9 +257,10 @@ LibreOffice's built-in `LanguageToolGrammarChecker`:
 - red `0xFF0000` (`COL_LIGHTRED`) for `type == "misspelling"` or spelling /
   diacritics / confusion categories (`MISSPELLING`, `DIACRITICS`, `CONFUSIONS`,
   `MULTITOKEN_SPELLING`, `TYPOS`);
-- blue `0x0000FF` (`COL_LIGHTBLUE`) for `type` `style`/`typographical` or
-  typography / casing / punctuation categories (`CASING`, `PUNCTUATION`,
-  `STYLE`, `TYPOGRAPHY`, `ACCURATE_TYPOGRAPHY`);
+- blue `0x0000FF` (`COL_LIGHTBLUE`) for `type`
+  `style`/`typographical`/`locale-violation` or typography / casing /
+  punctuation categories (`CASING`, `PUNCTUATION`, `STYLE`, `TYPOGRAPHY`,
+  `ACCURATE_TYPOGRAPHY`);
 - orange `0xD16820` for everything else (grammar, agreement, etc.).
 
 `LineType` (underline style: `WAVE`, `DASH`, `BOLDWAVE`, `BOLD`) is not forced,
@@ -303,31 +311,61 @@ structs (`ll_check_options_init()`, `LL_CHECK_OPTIONS_INIT`) and a wider API:
 
 - options: rule/category include and exclude lists, `include_spelling`,
   `max_suggestions`, `max_text_bytes`, cancellation callback;
+- overlap/level handling: `include_picky` (default `False`, matching
+  LanguageTool `Level.DEFAULT`) and `keep_overlapping_matches` (default
+  `False`, applying `SameRuleGroupFilter` + `CleanOverlappingFilter` with the
+  rule priorities). The extension leaves these defaults on, so e.g. the two
+  overlapping `DIACRITICS_01`/`DIACRITICS_02` matches on `Capitulo` collapse
+  to one (`DIACRITICS_02`) and picky rules stay hidden;
+- native Java-style rules: a framework in liblanguage runs native rules after
+  grammar rules; generic punctuation/whitespace/casing rules
+  (`COMMA_PARENTHESIS_WHITESPACE`, `DOUBLE_PUNCTUATION`, `WHITESPACE_RULE`,
+  `UPPERCASE_SENTENCE_START`, `SENTENCE_WHITESPACE`,
+  `PUNCTUATION_PARAGRAPH_END`) are registered for all base languages and
+  English adds `EN_A_VS_AN` and `EN_WORD_COHERENCY`. The extension reports
+  them through the same `XProofreader` path (e.g. `WHITESPACE_RULE` on a
+  double space);
 - entry points: `ll_check_text` (explicit length), `ll_check_sentence`,
   `ll_check_sentence_text`;
 - introspection: supported/loaded languages, rules and categories
   (`ll_supported_language_info`, `ll_engine_language_info`,
-  `ll_engine_rule_count/info/find_rule`, `ll_engine_category_count/info`);
+  `ll_engine_rule_count/info/find_rule`, `ll_engine_category_count/info`),
+  with rule `priority`/`picky` metadata;
+- analysis/unload/diagnostics: `ll_analyze`/`ll_analyze_text` (tokens,
+  sentences, readings), `ll_engine_unload_language`, structured load
+  diagnostics (logged by the extension) and `ll_engine_load_rules_file`;
 - richer `ll_match` fields: `category_name` and `rule_url`;
-- public speller handles (`ll_engine_get_speller`).
+- public speller handles (`ll_engine_get_speller`);
+- compiled packs are version 2 (picky/priority fields); `.llpack` complete
+  bundles include variant extras.
 
-The extension currently uses only `include_spelling=False` and
-`max_suggestions=10` (plus the existing check/load calls). Introspection and
-rule/category filters unblock a future options UI without C API changes.
-`ll_check` also uses the new first-token/POS rule index internally.
+The extension uses `include_spelling=False` and `max_suggestions=10` plus the
+default overlap/picky behaviour. Introspection and rule/category filters
+unblock a future options UI without C API changes. `ll_check` also uses the
+first-token/POS rule index internally.
 
-### 2.9 Latest liblanguage English engine
+### 2.9 liblanguage language and native-rule updates
 
-The English pack is now a complete engine: its own tokenizer/tagger, native
-OpenNLP tokenizer/POS/chunker models, `EnglishHybridDisambiguator`, synthesizer
-extensions and filters. It contains **5,572 rules** and passes **21,351**
-conformance examples. `data/en` is ~25 MB including OpenNLP models and AvsAn
-data (Apache-2.0 licenses included in the data directory). With fast regexes,
-matcher optimisations, the rule index and `include_spelling=False`, loading
-English takes roughly 0.55 s and checks run at ~5.7 ms for a 20-char sentence,
-~11 ms for 73 chars and ~88 ms for a 592-char paragraph (see benchmarks
-below); still heavier than Italian, Danish or Slovak, but fast enough for
-interactive use.
+- **English:** default/base (`en`, en-US extras) has **5,627 rules** and
+  **21,502** conformance examples; regional variants are `en-US` (same as
+  `en`: 5,627/21,502), `en-GB` (5,608/21,551), `en-AU` (5,576/21,376),
+  `en-CA` (5,577/21,377), `en-NZ` (5,576/21,376) and `en-ZA`
+  (5,572/21,351). `data/en` is ~29 MB now (includes variant grammar/style XML
+  and variant `hunspell/en_GB|AU|CA|NZ|ZA` dictionaries plus OpenNLP models
+  and AvsAn data). Variant-specific rules load via the variant language code;
+  for example `en-GB` flags `movie theater` → `cinema` (`MOVIE_THEATER_CINEMA`)
+  while `en-US` does not.
+- **Romanian:** `data/ro` adds the seventh language (457 rules, 1,154
+  conformance examples; FSA5 dictionaries, `ro_RO` speller, SRX `ro_two`).
+  Locale mapping includes `ro-RO`/`ro-MD`.
+- **Java-style native rules:** generic native rules plus English
+  `EN_A_VS_AN` and `EN_WORD_COHERENCY` are implemented in liblanguage; the
+  inventory of implemented/pending LanguageTool Java rules lives in
+  `liblanguage/docs/08-java-rules.md`.
+- **Performance:** English still has the largest rule set (5,627 rules) plus
+  OpenNLP models; checks remain interactive (~6–25 ms short sentence,
+  ~90–115 ms for a 592-char paragraph depending on load). Conformance for
+  English is ~30 s; Spanish ~6 s.
 
 ## 3. Implementation alternatives
 
@@ -373,14 +411,15 @@ interactive use.
 
   | Pack | Raw data | Stored `.llpack` | Notes |
   |---|---:|---:|---|
-  | `en` | ~25 MB | ~21 MB | English rules, dictionaries, OpenNLP models, AvsAn (Apache-2.0) |
+  | `en` | ~29 MB | ~25 MB | English rules, variants (`en-US`..`en-ZA`), dictionaries, OpenNLP models, AvsAn (Apache-2.0) |
   | `es` | ~9 MB | 7.7 MB | Spanish + English auxiliary data (LGPL-2.1-or-later) |
   | `gl` | 7.5 MB | 7.4 MB | Galician (LGPL-2.1-or-later) |
   | `it` | 1.1 MB | 1.1 MB | Italian (LGPL-2.1-or-later) |
+  | `ro` | 2.6 MB | 2.4 MB | Romanian (LGPL-2.1-or-later) |
   | `da` | 948 KB | 881 KB | Danish (LGPL-2.1-or-later) |
   | `sk` | 3.7 MB | 3.6 MB | Slovak (LGPL-2.1-or-later) |
 
-  The resulting `.oxt` is ~23.5 MB (~22.5 MiB) compressed; extracted it holds
+  The resulting `.oxt` is ~28.1 MB (~26.8 MiB) compressed; extracted it holds
   the stored bundles plus the native library. `description.xml` declares
   `LibreOffice 7.0+` as minimum; only 26.2 has been tested.
 
@@ -392,24 +431,29 @@ interactive use.
 a private headless `soffice` with a UNO socket, and checks:
 
 - **Component:** implementation name, service names, display name,
-  `isSpellChecker() == False`, 44 advertised locales, `hasLocale()` for
+  `isSpellChecker() == False`, 47 advertised locales, `hasLocale()` for
   supported languages and rejection of an unsupported locale.
-- **Proofreading (all six languages):**
-  - Spanish: `MAYUSCULAS_INICIO_FRASE` on `LA` → `La` (blue), `DIACRITICS_01`
-    and `DIACRITICS_02` on `Capitulo` → `Capítulo` (red);
+- **Proofreading (all seven languages):**
+  - Spanish: `MAYUSCULAS_INICIO_FRASE` on `LA` → `La` (blue) and
+    `DIACRITICS_02` on `Capitulo` → `Capítulo` (red); overlapping
+    `DIACRITICS_01` is removed by `CleanOverlappingFilter`;
   - Galician: `GENERAL_NUMBER_AGREEMENT_ERRORS` on `Os can` → `O can` /
     `Os cans`;
   - Italian: `ST_01_003` on `più migliore` → `migliore` (orange);
   - Danish: `tilsidst` → `til sidst` and `standart_standard` → `standard`;
   - Slovak: `KOHO_CI` on `koho dom` → `čí dom`;
-  - English: `IT_IS` on `Its` → `It's` (red).
+  - English: `IT_IS` on `Its` → `It's` (red); `en-GB` additionally flags
+    `movie theater` → `cinema` (`MOVIE_THEATER_CINEMA`) while `en-US` does
+    not;
+  - Romanian: `EU_VENEAU` on `Eu veneau` → `Eu veneam` / `Ei veneau`;
+  - generic native rules: `WHITESPACE_RULE` on a double space.
 - **UTF-16 conversion:** an error after an emoji (`Hola 😀 Capitulo 3.`)
   starts at UTF-16 offset 8.
 - **Sentence ranges:** for a two-sentence paragraph, a call for the first
   sentence returns only its error and reports `nBehindEndOfSentencePosition`
   at the sentence end and `nStartOfNextSentencePosition` after the space; a
-  call for the second sentence returns only its errors with absolute paragraph
-  offsets.
+  call for the second sentence returns only its diacritics error with absolute
+  paragraph offsets.
 - **Mixed languages:** the same paragraph checked with `es-ES` for its first
   sentence and `en-US` for its second returns the Spanish rule only for the
   first range and the English rule only for the second range.
@@ -423,18 +467,19 @@ a private headless `soffice` with a UNO socket, and checks:
   it; both persist in `liblanguage_ignored_rules.json` and are visible to a
   newly instantiated component.
 - **Bundles and tests:** the build packages every language as a
-  `language.llpack` bundle (compiled rule packs, dictionaries, models, SRX,
-  wordlists, licenses, manifest); tests load all six languages from those
-  staged bundles inside the installed `.oxt`.
+  `language.llpack` bundle (compiled rule packs including variant extras,
+  dictionaries, models, SRX, wordlists, licenses, manifest); tests load all
+  seven languages (including the English GB variant) from those staged
+  bundles inside the installed `.oxt`.
 - **Service manager:** the proofreader is listed and configured for `es-ES`,
   `es-MX`, `es`, `gl-ES`, `gl`, `it-IT`, `it`, `da-DK`, `da`, `sk-SK`, `sk`,
-  `en-US`, `en-GB` and `en`.
+  `en-US`, `en-GB`, `en`, `ro-RO`, `ro-MD` and `ro`.
 - **Writer:** hidden Writer documents with the corresponding `CharLocale`
   return the expected errors through
-  `ProofreadingIterator.checkSentenceAtPosition` in all six languages. For a
-  two-sentence Spanish document, the first sentence returns one error and the
-  second returns its two diacritics errors with absolute paragraph spans;
-  `startProofreading` marks the paragraph checked.
+  `ProofreadingIterator.checkSentenceAtPosition` for all seven languages plus
+  `en-GB`. For the two-sentence Spanish document, the first sentence returns
+  one error and the second returns its one diacritics error with absolute
+  paragraph spans; `startProofreading` marks the paragraph checked.
 
 Expected final output: `ALL TESTS PASSED`.
 
@@ -457,16 +502,16 @@ and rule-index optimisations:
 | `en`, 51 chars with spelling errors (default → `include_spelling=False`) | ~54.0 ms → ~9.4 ms |
 | `gl` 21 / `it` 38 / `da` 42 / `sk` 24 chars | ~1.5 / <0.1 / 0.1 / 0.2 ms |
 
-Conformance in Release is roughly ~5–6 s for Spanish and ~24–27 s for English.
+Conformance in Release is roughly ~5–6 s for Spanish and ~30 s for English.
 The first call into the component also includes lazy language loading and
 initial regex compilation. The extension passes `include_spelling=False` and
 `max_suggestions=10`, so the synthetic speller does not run and no output
-filtering is needed. English still has 5,572 rules and OpenNLP models, making
-it the heaviest language, though checks are now interactive. All instances
-share one engine and a 200-paragraph LRU cache; loading is lazy so opening
-*Writing Aids* does not pay the cost. An `RLock` serialises checks/loading (the
-C engine is thread-safe after loading, but loading must not run concurrently
-with `ll_check`).
+filtering is needed. English still has 5,627 rules (base/US variant; variants
+have their own counts) and OpenNLP models, making it the heaviest language,
+though checks are now interactive. All instances share one engine and a
+200-paragraph LRU cache; loading is lazy so opening *Writing Aids* does not
+pay the cost. An `RLock` serialises checks/loading (the C engine is thread-safe
+after loading, but loading must not run concurrently with `ll_check`).
 
 ## 5. Limitations and roadmap
 
@@ -484,18 +529,24 @@ Known limitations:
    Lightproof/Grammalecte pattern (`OptionsDialog.xcs/.xcu` +
    `XContainerWindowEventHandler`) or a per-user JSON file, mapping to
    `CheckOptions(rules=...)` / `ignoreRule` using liblanguage introspection.
-3. **Field/footnote granularity:** only marker start positions are available,
+3. **Java rules:** generic native rules (`WHITESPACE_RULE`,
+   `UPPERCASE_SENTENCE_START`, `DOUBLE_PUNCTUATION`, ...), English
+   `EN_A_VS_AN` and `EN_WORD_COHERENCY` are implemented by liblanguage and
+   reported through the extension. Many LanguageTool Java rules remain
+   pending (word repetition, style, n-gram/probability, remote/AI and some
+   variant-specific rules; see `liblanguage/docs/08-java-rules.md`).
+4. **Field/footnote granularity:** only marker start positions are available,
    not expanded field lengths.
-4. **Unused proofreading properties:** `LineType` (underline style),
+5. **Unused proofreading properties:** `LineType` (underline style),
    `FullCommentURL`, `SortedTextId`, `DocumentElementsCount` and spelling via
    `isSpellChecker` are not used.
-5. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
+6. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
    binaries, no Flatpak/Snap verification, no CI, no release/update metadata.
    The extension code is LGPL-2.1-or-later (`LICENSE` and
    `THIRD_PARTY_NOTICES.md` are included in the repository and `.oxt`);
    upstream data licenses (LGPL-2.1-or-later, Apache-2.0) are preserved in
    each bundle and beside each bundle.
-6. **Visual GUI verification:** headless tests validate real Writer
+7. **Visual GUI verification:** headless tests validate real Writer
    processing, colours as properties, sentence-ranged proofreading and the
    native proofreading paths; a manual GUI smoke test (underlines/colours,
    context menu, apply suggestion, ignore rule, *Writing Aids*) is still

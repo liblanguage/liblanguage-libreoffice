@@ -11,7 +11,8 @@ headless soffice instance with a UNO socket, and verifies:
    check_sentence, returns UTF-16 offsets relative to the whole paragraph
    (including after a non-BMP emoji), suggestions, LineColor properties,
    sentence boundaries, mixed-language ranges and ignoreRule/resetIgnoreRules
-   in English, Spanish, Galician, Italian, Danish and Slovak;
+   in English (including the GB variant), Spanish, Galician, Italian,
+   Romanian, Danish and Slovak, plus generic native rules;
 3. synthetic Morfologik spelling rules and errors crossing field/footnote
    markers are filtered;
 4. the language service manager sees the proofreader and selects it for all
@@ -110,11 +111,12 @@ def test_component(ctx):
     check(proofreader.hasLocale(Locale("da", "DK", "")), "da-DK supported")
     check(proofreader.hasLocale(Locale("sk", "SK", "")), "sk-SK supported")
     check(proofreader.hasLocale(Locale("en", "US", "")), "en-US supported")
+    check(proofreader.hasLocale(Locale("ro", "RO", "")), "ro-RO supported")
     check(not proofreader.hasLocale(Locale("xx", "XX", "")), "xx-XX unsupported")
     locales = {(l.Language, l.Country) for l in proofreader.getLocales()}
     for expected in (("es", ""), ("es", "ES"), ("gl", "ES"), ("it", ""), ("it", "IT"),
                      ("da", ""), ("da", "DK"), ("sk", ""), ("sk", "SK"),
-                     ("en", ""), ("en", "US"), ("en", "GB")):
+                     ("en", ""), ("en", "US"), ("en", "GB"), ("ro", ""), ("ro", "RO")):
         check(expected in locales, "advertised locales missing %r: %r" % (expected, locales))
     print("component metadata and locales OK (%d locales)" % len(locales))
 
@@ -128,8 +130,10 @@ def test_component(ctx):
     check(res.nStartOfNextSentencePosition == utf16_len(text), "next sentence")
     errors = list(res.aErrors)
     rules = [e.aRuleIdentifier for e in errors]
+    check(len(errors) == 2,
+          "expected 2 Spanish errors after overlap filtering, got %r" % rules)
     check("MAYUSCULAS_INICIO_FRASE" in rules, "missing MAYUSCULAS rule: %r" % rules)
-    check("DIACRITICS_01" in rules, "missing DIACRITICS rule: %r" % rules)
+    check("DIACRITICS_02" in rules, "missing DIACRITICS rule: %r" % rules)
     for error in errors:
         check(error.nErrorType == PROOFREADING, "error type")
         check(line_color(error) is not None, "missing LineColor property")
@@ -141,7 +145,7 @@ def test_component(ctx):
             check(list(error.aSuggestions) == ["La"], "LA suggestion")
             check(error.nErrorStart == 0 and error.nErrorLength == 2, "LA offsets")
             check(line_color(error) == 0x0000FF, "typography color")
-        if error.aRuleIdentifier == "DIACRITICS_01":
+        if error.aRuleIdentifier == "DIACRITICS_02":
             check(fragment == "Capitulo", "Capitulo span")
             check("Capítulo" in error.aSuggestions, "Capítulo suggestion")
             check(line_color(error) == 0xFF0000, "misspelling color")
@@ -167,11 +171,11 @@ def test_component(ctx):
         "doc-multi", multi_text, Locale("es", "ES", ""), second_start,
         utf16_len(multi_text), ())
     second_by_id = {e.aRuleIdentifier: e for e in second_res.aErrors}
-    check("DIACRITICS_01" in second_by_id,
+    check("DIACRITICS_02" in second_by_id,
           "second sentence missing diacritics: %r" % list(second_by_id))
     check("MAYUSCULAS_INICIO_FRASE" not in second_by_id,
           "second sentence leaked first-sentence rule")
-    cap_error = second_by_id["DIACRITICS_01"]
+    cap_error = second_by_id["DIACRITICS_02"]
     check(slice_utf16(multi_text, cap_error.nErrorStart, cap_error.nErrorLength)
           == "Capitulo", "second sentence absolute span")
     print("multi-sentence range proofreading OK")
@@ -198,7 +202,7 @@ def test_component(ctx):
         "doc-emoji", emoji_text, Locale("es", "ES", ""), 0,
         utf16_len(emoji_text), ())
     emoji_errors = [e for e in emoji_res.aErrors
-                    if e.aRuleIdentifier.startswith("DIACRITICS_01")]
+                    if e.aRuleIdentifier.startswith("DIACRITICS_02")]
     check(emoji_errors, "no diacritics error after emoji")
     expected_start = utf16_len(emoji_text[:emoji_text.index("Capitulo")])
     error = emoji_errors[0]
@@ -271,6 +275,45 @@ def test_component(ctx):
     check(line_color(en_by_id["IT_IS"]) == 0xFF0000, "English typo color")
     print("English doProofreading OK (%d errors)" % len(en_by_id))
 
+    # English regional variants load variant-specific extras/dictionaries.
+    gb_text = "I like the movie theater."
+    gb_res = proofreader.doProofreading(
+        "doc-gb", gb_text, Locale("en", "GB", ""), 0, utf16_len(gb_text), ())
+    gb_ids = [e.aRuleIdentifier for e in gb_res.aErrors]
+    check(gb_ids == ["MOVIE_THEATER_CINEMA"],
+          "English GB variant errors: %r" % gb_ids)
+    gb_error = gb_res.aErrors[0]
+    check(slice_utf16(gb_text, gb_error.nErrorStart, gb_error.nErrorLength)
+          == "movie theater", "English GB span")
+    check(list(gb_error.aSuggestions) == ["cinema"], "English GB suggestion")
+    us_res = proofreader.doProofreading(
+        "doc-gb", gb_text, Locale("en", "US", ""), 0, utf16_len(gb_text), ())
+    check("MOVIE_THEATER_CINEMA" not in [e.aRuleIdentifier for e in us_res.aErrors],
+          "English GB rule leaked into en-US")
+    print("English GB variant proofreading OK")
+
+    ro_text = "Eu veneau adesea la el."
+    ro_res = proofreader.doProofreading(
+        "doc-ro", ro_text, Locale("ro", "RO", ""), 0, utf16_len(ro_text), ())
+    ro_by_id = {e.aRuleIdentifier: e for e in ro_res.aErrors}
+    check("EU_VENEAU" in ro_by_id, "missing Romanian EU_VENEAU: %r" % list(ro_by_id))
+    ro_error = ro_by_id["EU_VENEAU"]
+    check(slice_utf16(ro_text, ro_error.nErrorStart, ro_error.nErrorLength)
+          == "Eu veneau", "Romanian span")
+    check(list(ro_error.aSuggestions)[:2] == ["Eu veneam", "Ei veneau"],
+          "Romanian suggestions: %r" % list(ro_error.aSuggestions))
+    print("Romanian doProofreading OK (%d errors)" % len(ro_by_id))
+
+    # Generic Java-style native rules now come from the engine.
+    native_text = "Hola  mundo."
+    native_res = proofreader.doProofreading(
+        "doc-native", native_text, Locale("es", "ES", ""), 0,
+        utf16_len(native_text), ())
+    check("WHITESPACE_RULE" in [e.aRuleIdentifier for e in native_res.aErrors],
+          "native WHITESPACE_RULE missing: %r" % [
+              e.aRuleIdentifier for e in native_res.aErrors])
+    print("native generic rules OK")
+
     # liblanguage 0.2.0's synthetic Morfologik spelling rules are skipped via
     # CheckOptions(include_spelling=False); Writer's Hunspell covers spelling,
     # so no spelling rule may appear in the proofreader results.
@@ -294,7 +337,7 @@ def test_component(ctx):
         "doc-field", text, Locale("es", "ES", ""), 0, utf16_len(text), (field_prop,))
     field_ids = [e.aRuleIdentifier for e in field_res.aErrors]
     check("MAYUSCULAS_INICIO_FRASE" not in field_ids, "field marker not respected")
-    check("DIACRITICS_01" in field_ids, "unrelated error dropped by field marker")
+    check("DIACRITICS_02" in field_ids, "unrelated error dropped by field marker")
 
     cap_start = utf16_len(text[:text.index("Capitulo")])
     footnote_prop = PropertyValue()
@@ -303,7 +346,7 @@ def test_component(ctx):
     footnote_res = proofreader.doProofreading(
         "doc-footnote", text, Locale("es", "ES", ""), 0, utf16_len(text), (footnote_prop,))
     footnote_ids = [e.aRuleIdentifier for e in footnote_res.aErrors]
-    check("DIACRITICS_01" not in footnote_ids, "footnote marker not respected")
+    check("DIACRITICS_02" not in footnote_ids, "footnote marker not respected")
     check("MAYUSCULAS_INICIO_FRASE" in footnote_ids,
           "unrelated error dropped by footnote marker")
     print("field/footnote marker filtering OK")
@@ -341,7 +384,8 @@ def test_service_manager(ctx):
                    Locale("it", "IT", ""), Locale("it", "", ""),
                    Locale("da", "DK", ""), Locale("da", "", ""),
                    Locale("sk", "SK", ""), Locale("sk", "", ""),
-                   Locale("en", "US", ""), Locale("en", "GB", ""), Locale("en", "", "")):
+                   Locale("en", "US", ""), Locale("en", "GB", ""), Locale("en", "", ""),
+                   Locale("ro", "RO", ""), Locale("ro", "MD", ""), Locale("ro", "", "")):
         configured = list(lsm.getConfiguredServices(SERVICE_NAME, locale))
         check(IMPL_NAME in configured,
               "not configured for %s-%s: %r" % (locale.Language, locale.Country, configured))
@@ -386,8 +430,8 @@ def test_writer(ctx):
         result2 = proofreading_iterator.checkSentenceAtPosition(
             doc, paragraph, ptext, Locale("es", "ES", ""), 0, len(ptext), cap_pos)
         errors2 = list(result2.aErrors)
-        check(len(errors2) == 2, "expected 2 Writer errors in second sentence, got %d" % len(errors2))
-        check({e.aRuleIdentifier for e in errors2} == {"DIACRITICS_01", "DIACRITICS_02"},
+        check(len(errors2) == 1, "expected 1 Writer error in second sentence, got %d" % len(errors2))
+        check({e.aRuleIdentifier for e in errors2} == {"DIACRITICS_02"},
               "Writer second-sentence rules")
         for error in errors2:
             check(slice_utf16(ptext, error.nErrorStart, error.nErrorLength) == "Capitulo",
@@ -436,6 +480,8 @@ def test_writer(ctx):
          "standart_standard"),
         (Locale("sk", "SK", ""), "Nevedel, koho dom kúpil.", "KOHO_CI"),
         (Locale("en", "US", ""), "Its a beautiful day.", "IT_IS"),
+        (Locale("en", "GB", ""), "I like the movie theater.", "MOVIE_THEATER_CINEMA"),
+        (Locale("ro", "RO", ""), "Eu veneau adesea la el.", "EU_VENEAU"),
     ):
         errors, _, _ = writer_errors(sample, locale)
         rules = [e.aRuleIdentifier for e in errors]
@@ -457,7 +503,7 @@ def test_writer(ctx):
         None, Locale("es", "ES", ""), build_field_document)
     check(field_positions, "Writer returned no FieldPositions: %r" % ptext)
     rules = [e.aRuleIdentifier for e in errors]
-    check(any(rule.startswith("DIACRITICS_01") for rule in rules),
+    check(any(rule.startswith("DIACRITICS_02") for rule in rules),
           "Capitulo error missing with field: %r" % rules)
     for error in errors:
         for position in field_positions:
