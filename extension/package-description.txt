@@ -1,2 +1,2 @@
 liblanguage Grammar Checker
-Grammar checker for English (US/GB/AU/CA/NZ/ZA), Spanish, Galician, Italian, Romanian, Danish and Slovak backed by the native liblanguage C library. Colors underline by category and skips field/footnote markers.
+Grammar checker for English (US/GB/AU/CA/NZ/ZA), Spanish, Galician, French, Italian, Romanian, Danish and Slovak backed by the native liblanguage C library. Colors underline by category and skips field/footnote markers.

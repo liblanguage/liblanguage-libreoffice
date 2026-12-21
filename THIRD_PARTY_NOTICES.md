@@ -20,14 +20,20 @@ manifests).
 
 - LanguageTool grammar rules, disambiguation rules, multiword/spelling
   lists, SRX segmentation rules, dictionaries and related resources for
-  Spanish, Galician, Italian, Romanian, Danish, Slovak and English
-  (including regional variant extras): **LGPL-2.1-or-later**.
+  Spanish, Galician, French, Italian, Romanian, Danish, Slovak and English
+  (including regional variant extras): **LGPL-2.1-or-later** (see the French
+  dictionary notices below).
 - Spanish POS dictionary (`spanish-pos-dict`) and English POS dictionary
   (`english-pos-dict`): **LGPL-2.1-or-later**.
+- French POS dictionary (`french-pos-dict` 0.7, originally based on Morphy):
+  **CC-BY-SA-4.0**; French lexique and Hunspell spelling lists: **MPL-2.0**
+  (notices: `data/fr/README_lexique.txt` and
+  `data/fr/hunspell/README_fr.txt`).
 - Source: <https://github.com/languagetool-org/languagetool>
 - Per-pack license files (`data/*/LICENSE-LanguageTool.txt`,
-  `LICENSE-spanish-pos-dict.txt`, `LICENSE-english-pos-dict.txt`) are copied
-  next to each bundle and included inside each bundle.
+  `LICENSE-spanish-pos-dict.txt`, `LICENSE-english-pos-dict.txt`, README
+  notices, `COPYING.*`, `LICENCES-*`) are copied next to each bundle and
+  included inside each bundle.
 
 ## Apache OpenNLP and English data
 

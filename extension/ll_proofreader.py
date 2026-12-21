@@ -11,7 +11,7 @@ Supported languages are discovered from the bundled language packs under
 data/<code>/ (language.llpack bundles produced with ll-data, or raw
 grammar.xml data; the build script only packages packs whose C loader is
 compiled into liblanguage: English with its regional variants, Spanish,
-Galician, Italian, Romanian, Danish and Slovak).  Errors are coloured via the
+Galician, French, Italian, Romanian, Danish and Slovak).  Errors are coloured via the
 LineColor property (red for
 spelling/diacritics, blue for typography/punctuation, orange for grammar) and
 errors overlapping field/footnote markers passed in aProperties are skipped.
@@ -64,6 +64,7 @@ _LANGUAGE_REGIONS = {
         "ES", "MX", "AR", "CO", "CL", "PE", "VE", "US", "UY", "PY", "EC",
         "BO", "CR", "CU", "DO", "GT", "HN", "NI", "PA", "PR", "SV",
     ),
+    "fr": ("FR", "BE", "CA", "CH", "LU", "MC"),
     "gl": ("ES",),
     "it": ("IT", "CH", "SM", "VA"),
     "da": ("DK", "GL"),

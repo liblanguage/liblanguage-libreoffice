@@ -11,7 +11,7 @@ headless soffice instance with a UNO socket, and verifies:
    check_sentence, returns UTF-16 offsets relative to the whole paragraph
    (including after a non-BMP emoji), suggestions, LineColor properties,
    sentence boundaries, mixed-language ranges and ignoreRule/resetIgnoreRules
-   in English (including the GB variant), Spanish, Galician, Italian,
+   in English (including the GB variant), Spanish, Galician, French, Italian,
    Romanian, Danish and Slovak, plus generic native rules;
 3. synthetic Morfologik spelling rules and errors crossing field/footnote
    markers are filtered;
@@ -112,11 +112,13 @@ def test_component(ctx):
     check(proofreader.hasLocale(Locale("sk", "SK", "")), "sk-SK supported")
     check(proofreader.hasLocale(Locale("en", "US", "")), "en-US supported")
     check(proofreader.hasLocale(Locale("ro", "RO", "")), "ro-RO supported")
+    check(proofreader.hasLocale(Locale("fr", "FR", "")), "fr-FR supported")
     check(not proofreader.hasLocale(Locale("xx", "XX", "")), "xx-XX unsupported")
     locales = {(l.Language, l.Country) for l in proofreader.getLocales()}
     for expected in (("es", ""), ("es", "ES"), ("gl", "ES"), ("it", ""), ("it", "IT"),
                      ("da", ""), ("da", "DK"), ("sk", ""), ("sk", "SK"),
-                     ("en", ""), ("en", "US"), ("en", "GB"), ("ro", ""), ("ro", "RO")):
+                     ("en", ""), ("en", "US"), ("en", "GB"), ("ro", ""), ("ro", "RO"),
+                     ("fr", ""), ("fr", "FR"), ("fr", "CA")):
         check(expected in locales, "advertised locales missing %r: %r" % (expected, locales))
     print("component metadata and locales OK (%d locales)" % len(locales))
 
@@ -304,6 +306,31 @@ def test_component(ctx):
           "Romanian suggestions: %r" % list(ro_error.aSuggestions))
     print("Romanian doProofreading OK (%d errors)" % len(ro_by_id))
 
+    fr_text = "Il pas président."
+    fr_res = proofreader.doProofreading(
+        "doc-fr", fr_text, Locale("fr", "FR", ""), 0, utf16_len(fr_text), ())
+    fr_by_id = {e.aRuleIdentifier: e for e in fr_res.aErrors}
+    check("PRONSUJ_NONVERBE" in fr_by_id,
+          "missing French PRONSUJ_NONVERBE: %r" % list(fr_by_id))
+    fr_error = fr_by_id["PRONSUJ_NONVERBE"]
+    check(slice_utf16(fr_text, fr_error.nErrorStart, fr_error.nErrorLength)
+          == "pas", "French PRONSUJ_NONVERBE span")
+    check(list(fr_error.aSuggestions) == ["N'a", "N'est"],
+          "French suggestions: %r" % list(fr_error.aSuggestions))
+    check(line_color(fr_error) == 0xD16820, "French grammar color")
+    fr_typo_text = "Pour l'étudiant ou étudiante."
+    fr_typo_res = proofreader.doProofreading(
+        "doc-fr-typo", fr_typo_text, Locale("fr", "CA", ""), 0,
+        utf16_len(fr_typo_text), ())
+    fr_typo_errors = [e for e in fr_typo_res.aErrors
+                      if e.aRuleIdentifier == "ECRITURE_INCLUSIVE"]
+    check(fr_typo_errors, "no French ECRITURE_INCLUSIVE style error")
+    check(list(fr_typo_errors[0].aSuggestions)[:2]
+          == ["étudiante ou étudiant", "étudiant·e"],
+          "French style suggestions")
+    check(line_color(fr_typo_errors[0]) == 0x0000FF, "French style color")
+    print("French doProofreading OK (%d errors)" % len(fr_by_id))
+
     # Generic Java-style native rules now come from the engine.
     native_text = "Hola  mundo."
     native_res = proofreader.doProofreading(
@@ -385,7 +412,8 @@ def test_service_manager(ctx):
                    Locale("da", "DK", ""), Locale("da", "", ""),
                    Locale("sk", "SK", ""), Locale("sk", "", ""),
                    Locale("en", "US", ""), Locale("en", "GB", ""), Locale("en", "", ""),
-                   Locale("ro", "RO", ""), Locale("ro", "MD", ""), Locale("ro", "", "")):
+                   Locale("ro", "RO", ""), Locale("ro", "MD", ""), Locale("ro", "", ""),
+                   Locale("fr", "FR", ""), Locale("fr", "CA", ""), Locale("fr", "", "")):
         configured = list(lsm.getConfiguredServices(SERVICE_NAME, locale))
         check(IMPL_NAME in configured,
               "not configured for %s-%s: %r" % (locale.Language, locale.Country, configured))
@@ -482,6 +510,7 @@ def test_writer(ctx):
         (Locale("en", "US", ""), "Its a beautiful day.", "IT_IS"),
         (Locale("en", "GB", ""), "I like the movie theater.", "MOVIE_THEATER_CINEMA"),
         (Locale("ro", "RO", ""), "Eu veneau adesea la el.", "EU_VENEAU"),
+        (Locale("fr", "FR", ""), "Il pas président.", "PRONSUJ_NONVERBE"),
     ):
         errors, _, _ = writer_errors(sample, locale)
         rules = [e.aRuleIdentifier for e in errors]

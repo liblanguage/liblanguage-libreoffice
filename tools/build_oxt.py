@@ -44,6 +44,9 @@ BUNDLE_METADATA = {
     "ro": ("LGPL-2.1-or-later",
            "LanguageTool Romanian data, FSA5 dictionaries and ro_RO speller",
            _LT_SOURCE),
+    "fr": ("LGPL-2.1-or-later AND CC-BY-SA-4.0 AND MPL-2.0",
+           "LanguageTool French data, French POS dictionary, Dicollecte/Hunspell spelling lists and style rules",
+           _LT_SOURCE),
 }
 _DEFAULT_BUNDLE_METADATA = (
     "LGPL-2.1-or-later", "liblanguage language data", _LT_SOURCE)
@@ -119,10 +122,12 @@ def copy_tree(src: Path, dst: Path) -> None:
 
 def copy_license_files(src_dir: Path, dst_dir: Path) -> None:
     """Keep upstream license/notice texts visible beside the binary bundle."""
-    for item in sorted(src_dir.iterdir()):
-        if item.is_file() and (item.name.startswith("LICENSE")
-                               or item.name.startswith("NOTICE")):
-            shutil.copy2(item, dst_dir / item.name)
+    prefixes = ("LICENSE", "NOTICE", "COPYING", "LICENCES", "README")
+    for item in sorted(src_dir.rglob("*")):
+        if item.is_file() and item.name.startswith(prefixes):
+            target = dst_dir / item.relative_to(src_dir)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, target)
 
 
 def stage_language_data(liblanguage_root: Path, native: Path, code: str,
