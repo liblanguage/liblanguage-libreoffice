@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.5.0**.
+Extension **v0.5.1**.
 
 ## 1. How LibreOffice integrates a grammar checker
 

@@ -487,7 +487,12 @@ def test_writer(ctx):
                 build_document(doc, text, cursor)
             else:
                 text.setString(sample)
-                cursor = text.createTextCursor()
+            # Use a fresh cursor from the start: the cursor used to build a
+            # document with fields ends up after the inserted text, so
+            # gotoEnd(True) on it would select nothing and CharLocale would
+            # not apply to the existing paragraph.
+            cursor = text.createTextCursor()
+            cursor.gotoStart(False)
             cursor.gotoEnd(True)
             cursor.CharLocale = locale
             iterator = doc.getFlatParagraphIterator(PROOFREADING, True)
@@ -495,6 +500,13 @@ def test_writer(ctx):
             ptext = paragraph.getText()
             if sample is not None:
                 check(ptext == sample, "flat paragraph text: %r" % ptext)
+            if "Capitulo" in ptext:
+                cap_index = ptext.index("Capitulo")
+                paragraph_language = paragraph.getPrimaryLanguageOfText(
+                    cap_index, cap_index + len("Capitulo"))
+                check(paragraph_language.Language == locale.Language,
+                      "paragraph language: got %r, want %r" % (
+                          paragraph_language.Language, locale.Language))
             field_positions = list(paragraph.getPropertyValue("FieldPositions") or ())
             result = proofreading_iterator.checkSentenceAtPosition(
                 doc, paragraph, ptext, locale, 0, len(ptext), 0)

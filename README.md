@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.5.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.5.1, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -78,7 +78,7 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.5.0) |
+| `extension/description.xml` | Extension metadata (v0.5.1) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
@@ -145,7 +145,7 @@ Expected final line: `ALL TESTS PASSED`.
 ## Releases and CI
 
 Pushing a `v*` tag whose name matches `<version>` in
-`extension/description.xml` (for example `v0.5.0`) runs
+`extension/description.xml` (for example `v0.5.1`) runs
 `.github/workflows/release.yml`. The workflow:
 
 1. checks out `liblanguage/liblanguage` at `v0.2.1` and
