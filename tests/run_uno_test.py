@@ -13,11 +13,13 @@ headless soffice instance with a UNO socket, and verifies:
    sentence boundaries, mixed-language ranges and ignoreRule/resetIgnoreRules
    in English (including the GB variant), Spanish, Galician, French, Italian,
    Romanian, Danish and Slovak, plus generic native rules;
-3. synthetic Morfologik spelling rules and errors crossing field/footnote
+3. the native XSpellChecker exposes the bundled Morfologik dictionaries
+   (locales, validity, suggestions, variants, properties and dispatcher);
+4. synthetic Morfologik spelling rules and errors crossing field/footnote
    markers are filtered;
-4. the language service manager sees the proofreader and selects it for all
-   supported languages;
-5. Writer's ProofreadingIterator (XFlatParagraph from real Writer documents)
+5. the language service manager sees the proofreader/spellchecker and selects
+   them for all supported languages;
+6. Writer's ProofreadingIterator (XFlatParagraph from real Writer documents)
    receives errors from the component, synchronously and via
    startProofreading, including a document with a page-number field.
 """
@@ -42,7 +44,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OXT = ROOT / "dist" / "liblanguage-libreoffice.oxt"
 IMPL_NAME = "org.liblanguage.LibreOfficeProofreader"
 SERVICE_NAME = "com.sun.star.linguistic2.Proofreader"
+IMPL_NAME_SPELL = "org.liblanguage.LibreOfficeSpellChecker"
+SERVICE_NAME_SPELL = "com.sun.star.linguistic2.SpellChecker"
 PROOFREADING = 2
+SPELLING_ERROR = 4
 
 
 def free_port():
@@ -419,6 +424,185 @@ def test_service_manager(ctx):
               "not configured for %s-%s: %r" % (locale.Language, locale.Country, configured))
     print("configured for all supported language locales OK")
 
+    spell_available = list(lsm.getAvailableServices(
+        SERVICE_NAME_SPELL, Locale("", "", "")))
+    check(IMPL_NAME_SPELL in spell_available,
+          "spellchecker not listed in available services: %r" % spell_available)
+    print("available spellcheckers:", spell_available)
+    for locale in (Locale("es", "ES", ""), Locale("es", "MX", ""),
+                   Locale("it", "IT", ""), Locale("sk", "SK", ""),
+                   Locale("en", "US", ""), Locale("en", "GB", ""),
+                   Locale("ro", "RO", ""), Locale("fr", "FR", ""),
+                   Locale("fr", "CA", "")):
+        configured = list(lsm.getConfiguredServices(SERVICE_NAME_SPELL, locale))
+        check(IMPL_NAME_SPELL in configured,
+              "spellchecker not configured for %s-%s: %r" % (
+                  locale.Language, locale.Country, configured))
+    print("spellchecker configured for supported language locales OK")
+
+
+def test_spellchecker(ctx):
+    smgr = ctx.ServiceManager
+    checker = smgr.createInstanceWithContext(IMPL_NAME_SPELL, ctx)
+    check(checker is not None, "spellchecker was not instantiated")
+    check(checker.getImplementationName() == IMPL_NAME_SPELL,
+          "spellchecker implementation name")
+    check(checker.getSupportedServiceNames() == (SERVICE_NAME_SPELL,),
+          "spellchecker supported services")
+    check(checker.getServiceName() == IMPL_NAME_SPELL, "spellchecker service name")
+    check(checker.getServiceDisplayName(Locale("es", "ES", "")) == "liblanguage",
+          "spellchecker display name")
+    check(checker.supportsService(SERVICE_NAME_SPELL), "spellchecker supportsService")
+    for locale in (Locale("es", "ES", ""), Locale("es", "MX", ""),
+                   Locale("en", "US", ""), Locale("en", "GB", ""),
+                   Locale("fr", "FR", ""), Locale("it", "IT", ""),
+                   Locale("sk", "SK", ""), Locale("ro", "RO", "")):
+        check(checker.hasLocale(locale), "spellchecker missing locale %r" % (
+            (locale.Language, locale.Country),))
+    check(not checker.hasLocale(Locale("gl", "ES", "")), "gl must not be a spell locale")
+    check(not checker.hasLocale(Locale("da", "DK", "")), "da must not be a spell locale")
+    check(not checker.hasLocale(Locale("xx", "XX", "")), "xx must not be a spell locale")
+    locales = {(l.Language, l.Country) for l in checker.getLocales()}
+    check(len(locales) == 49, "expected 49 spellchecker locales, got %d" % len(locales))
+    for expected in (("es", ""), ("es", "ES"), ("es", "MX"),
+                     ("en", ""), ("en", "US"), ("en", "GB"),
+                     ("fr", ""), ("fr", "FR"), ("fr", "CA"),
+                     ("it", "IT"), ("sk", "SK"), ("ro", "RO")):
+        check(expected in locales,
+              "spellchecker advertised locales missing %r" % (expected,))
+    print("spellchecker metadata and locales OK (%d locales)" % len(locales))
+
+    def spell_check(word, locale, properties=()):
+        valid = checker.isValid(word, locale, properties)
+        alternatives = checker.spell(word, locale, properties)
+        check(valid == (alternatives is None),
+              "isValid/spell disagree for %r: %r/%r" % (
+                  word, valid, alternatives))
+        if alternatives is not None:
+            check(alternatives.getWord() == word,
+                  "alternatives word %r != %r" % (alternatives.getWord(), word))
+            alt_locale = alternatives.getLocale()
+            check(alt_locale.Language == locale.Language
+                  and alt_locale.Country == locale.Country,
+                  "alternatives locale %r" % alt_locale)
+            values = tuple(alternatives.getAlternatives())
+            check(alternatives.getAlternativesCount() == len(values),
+                  "alternatives count")
+        return valid, alternatives
+
+    es_locale = Locale("es", "ES", "")
+    valid, _ = spell_check("hola", es_locale)
+    check(valid, "Spanish hola should be valid")
+    valid, alternatives = spell_check("aleman", es_locale)
+    check(not valid and alternatives is not None, "Spanish aleman should be invalid")
+    check(alternatives.getFailureType() == SPELLING_ERROR,
+          "Spanish failure type: %r" % alternatives.getFailureType())
+    es_suggestions = tuple(alternatives.getAlternatives())
+    check("alemán" in es_suggestions,
+          "Spanish aleman suggestions: %r" % (es_suggestions,))
+    print("Spanish spellchecker OK:", es_suggestions[:4])
+
+    fr_locale = Locale("fr", "FR", "")
+    check(spell_check("étudiant", fr_locale)[0], "French étudiant should be valid")
+    check(spell_check("c'est", fr_locale)[0], "French c'est should be valid")
+    check(spell_check("l'étudiant", fr_locale)[0],
+          "French l'étudiant should be valid")
+    valid, alternatives = spell_check("etudiant", fr_locale)
+    check(not valid and alternatives is not None, "French etudiant should be invalid")
+    check("étudiant" in tuple(alternatives.getAlternatives()),
+          "French etudiant suggestions: %r" % (
+              tuple(alternatives.getAlternatives()),))
+    valid, alternatives = spell_check("l'etudiant", fr_locale)
+    check(not valid and alternatives is not None, "French l'etudiant should be invalid")
+    check("l'étudiant" in tuple(alternatives.getAlternatives()),
+          "French l'etudiant suggestions: %r" % (
+              tuple(alternatives.getAlternatives()),))
+    print("French spellchecker OK")
+
+    us_locale = Locale("en", "US", "")
+    gb_locale = Locale("en", "GB", "")
+    check(spell_check("color", us_locale)[0], "en-US color should be valid")
+    check(spell_check("colour", gb_locale)[0], "en-GB colour should be valid")
+    valid, alternatives = spell_check("colour", us_locale)
+    check(not valid and alternatives is not None, "en-US colour should be invalid")
+    check("color" in tuple(alternatives.getAlternatives()),
+          "en-US colour suggestions: %r" % (
+              tuple(alternatives.getAlternatives()),))
+    print("English variant spellchecker OK")
+
+    for locale, good, bad, suggestion in (
+        (Locale("it", "IT", ""), "perché", "perche", "perché"),
+        (Locale("sk", "SK", ""), "kúpil", "kupil", "kúpil"),
+        (Locale("ro", "RO", ""), "propoziție", "propozitie", "propoziție"),
+    ):
+        check(spell_check(good, locale)[0], "%s should be valid" % good)
+        valid, alternatives = spell_check(bad, locale)
+        check(not valid and alternatives is not None, "%s should be invalid" % bad)
+        check(suggestion in tuple(alternatives.getAlternatives()),
+              "%s suggestions: %r" % (bad, tuple(alternatives.getAlternatives())))
+    print("Italian/Slovak/Romanian spellchecker OK")
+
+    upper_off = (prop("IsSpellUpperCase", False),)
+    check(spell_check("ETUDIANT", fr_locale, upper_off)[0],
+          "IsSpellUpperCase=False must accept uppercase words")
+    valid, alternatives = spell_check("ETUDIANT", fr_locale)
+    check(not valid and "ÉTUDIANT" in tuple(alternatives.getAlternatives()),
+          "French ETUDIANT suggestions")
+
+    check(spell_check("etudiant2024", fr_locale)[0],
+          "IsSpellWithDigits defaults to false (skip digit words)")
+    digits_on = (prop("IsSpellWithDigits", True),)
+    valid, alternatives = spell_check("etudiant2024", fr_locale, digits_on)
+    check(not valid and alternatives is not None,
+          "IsSpellWithDigits=True must check digit words")
+
+    limited = checker.spell(
+        "propozitie", Locale("ro", "RO", ""),
+        (prop("MaxNumberOfSuggestions", 2),))
+    check(limited is not None, "Romanian limited spell result")
+    limited_values = tuple(limited.getAlternatives())
+    check(0 < len(limited_values) <= 2,
+          "MaxNumberOfSuggestions not respected: %r" % (limited_values,))
+
+    alternatives = checker.spell("etudiant", fr_locale, ())
+    alternatives.setAlternatives(("x", "y"))
+    alternatives.setFailureType(2)
+    check(tuple(alternatives.getAlternatives()) == ("x", "y"),
+          "XSetSpellAlternatives.setAlternatives")
+    check(alternatives.getFailureType() == 2,
+          "XSetSpellAlternatives.setFailureType")
+    print("spellchecker properties and XSetSpellAlternatives OK")
+
+    lsm = smgr.createInstanceWithContext(
+        "com.sun.star.linguistic2.LinguServiceManager", ctx)
+    lsm.setConfiguredServices(
+        SERVICE_NAME_SPELL, es_locale, (IMPL_NAME_SPELL,))
+    dispatcher = lsm.getSpellChecker()
+    check(dispatcher is not None, "could not get spellchecker dispatcher")
+    # The C++ dispatcher also implements the legacy XSpellChecker1 interface.
+    # Calling XSpellChecker's Locale-based isValid/spell by name from PyUNO
+    # resolves ambiguously to the XSpellChecker1 short-language overload, so
+    # use XSpellChecker1 with the dispatcher's language id for Spanish.
+    dispatch_locales = list(dispatcher.getLocales())
+    dispatch_languages = list(dispatcher.getLanguages())
+    es_index = next(
+        (i for i, loc in enumerate(dispatch_locales)
+         if loc.Language == "es" and loc.Country == ""),
+        None)
+    check(es_index is not None and es_index < len(dispatch_languages),
+          "dispatcher has no Spanish language entry")
+    es_language = dispatch_languages[es_index]
+    dispatch_props = (prop("IsSpellUpperCase", True),)
+    check(dispatcher.hasLanguage(es_language),
+          "dispatcher hasLanguage Spanish")
+    check(dispatcher.isValid("hola", es_language, dispatch_props),
+          "dispatcher isValid via native spellchecker")
+    alt = dispatcher.spell("aleman", es_language, dispatch_props)
+    check(alt is not None and "alemán" in tuple(alt.getAlternatives()),
+          "dispatcher spell suggestions: %r" % (
+              tuple(alt.getAlternatives()) if alt is not None else None,))
+    print("spellchecker dispatcher integration OK")
+
 
 def test_writer(ctx):
     smgr = ctx.ServiceManager
@@ -587,6 +771,7 @@ def main(argv=None):
         ctx = connect(port)
         test_component(ctx)
         test_service_manager(ctx)
+        test_spellchecker(ctx)
         test_writer(ctx)
         desktop = ctx.ServiceManager.createInstanceWithContext(
             "com.sun.star.frame.Desktop", ctx)

@@ -8,13 +8,22 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.5.1, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.6.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
 
 - **Native Writer integration:** implements `XProofreader` /
   `XSupportedLocales` and uses the standard UNO proofreading interface.
+- **Native spell checker (`XSpellChecker`):** exposes liblanguage's bundled
+  Morfologik dictionaries through the standard UNO `SpellChecker` service for
+  Spanish, English variants (US/GB/AU/CA/NZ/ZA), Italian, Slovak, Romanian and
+  French (49 advertised locales). It shares the same engine and loaded
+  language packs as the grammar checker, handles elisions/hyphenated words
+  and LibreOffice's temporary spelling properties, and lets the LibreOffice
+  dispatcher apply personal/negative dictionaries and IgnoreAll entries.
+  Galician and Danish remain grammar-only because liblanguage's public
+  speller does not expose their internal Hunspell backend.
 - **Eight languages plus English variants:** English (US/GB/AU/CA/NZ/ZA),
   Spanish, Galician, French, Italian, Romanian, Danish and Slovak. Supported
   languages are discovered from the bundled packs (`data/<code>/`) and the
@@ -53,12 +62,13 @@ Python 3.14 / `libreoffice-pyuno`).
 - **Field and footnote awareness:** errors spanning marks in
   `FieldPositions`/`FootnotePositions` are skipped so suggestions cannot
   modify fields or footnote anchors.
-- **No duplicate spelling:** Writer already spell-checks with Hunspell
-  (including the user's personal dictionaries). The extension calls
-  liblanguage with `CheckOptions(include_spelling=False, max_suggestions=10)`,
-  so the synthetic spelling rule is **skipped entirely** (no speller cost) and
-  only grammar/typography results are returned. liblanguage 0.2.0 also adds a
-  public speller API, available for a future `XSpellChecker` integration.
+- **No duplicate spelling:** spelling is handled by the separate native
+  `XSpellChecker` component (or by Writer's Hunspell where our speller is not
+  available/selected). The grammar proofreader calls liblanguage with
+  `CheckOptions(include_spelling=False, max_suggestions=10)`, so its synthetic
+  single-word spelling rule is **skipped entirely** and cannot duplicate
+  spelling underlines; multi-token spelling rules in XML still run as grammar
+  style rules.
 - **Persistent ignored rules:** `ignoreRule()` and `resetIgnoreRules()` are
   supported and persisted per language/global in
   `<user config>/liblanguage_ignored_rules.json`; the native *Ignore rule*
@@ -66,19 +76,19 @@ Python 3.14 / `libreoffice-pyuno`).
 - **Lazy, shared engine and LRU cache:** one native engine is shared across
   component instances; language packs are loaded on first use and up to 200
   parsed paragraphs are cached.
-- **Automatic activation:** in a fresh profile the checker is automatically
-  selected for its supported languages. If another grammar checker is active
-  for a language, select **liblanguage** under
-  *Tools > Options > Language Settings > Writing Aids* (LibreOffice uses one
-  grammar checker per language).
+- **Automatic activation:** in a fresh profile both the grammar checker and
+  the native spellchecker are automatically selected for their supported
+  languages. If another grammar/spelling checker is active for a language,
+  select **liblanguage** under *Tools > Options > Language Settings > Writing
+  Aids* (LibreOffice uses one checker per language).
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
-| `extension/ll_proofreader.py` | Python UNO component `org.liblanguage.LibreOfficeProofreader` |
+| `extension/ll_proofreader.py` | Python UNO components `org.liblanguage.LibreOfficeProofreader` and `org.liblanguage.LibreOfficeSpellChecker` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.5.1) |
+| `extension/description.xml` | Extension metadata (v0.6.0) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
@@ -127,7 +137,13 @@ The test installs that `.oxt` into a
 temporary LibreOffice profile, starts a private headless `soffice` instance
 with a UNO socket, and verifies:
 
-- component metadata, 54 advertised locales and `hasLocale()`;
+- component metadata, 54 proofreader locales and 49 native spellchecker
+  locales, plus `hasLocale()`;
+- native spellchecker validity, failure types, suggestions, `en-US`/`en-GB`
+  variants, elisions/hyphenated compounds, temporary properties
+  (`IsSpellUpperCase`, `IsSpellWithDigits`, `MaxNumberOfSuggestions`),
+  `XSetSpellAlternatives` and `LinguisticServiceManager` dispatcher
+  integration;
 - direct proofreading in all eight languages plus the English GB variant,
   including suggestions and colours, native rules, UTF-16 offsets with emoji,
   sentence boundaries, mixed-language sentences and
@@ -145,7 +161,7 @@ Expected final line: `ALL TESTS PASSED`.
 ## Releases and CI
 
 Pushing a `v*` tag whose name matches `<version>` in
-`extension/description.xml` (for example `v0.5.1`) runs
+`extension/description.xml` (for example `v0.6.0`) runs
 `.github/workflows/release.yml`. The workflow:
 
 1. checks out `liblanguage/liblanguage` at `v0.2.1` and
@@ -202,12 +218,16 @@ menu and the native grammar dialog.
   and the LRU cache stores parsed sentences; typing in one sentence re-checks
   that sentence when Writer calls it, while the rest can stay cached. See
   `docs/design.md` for the benchmark and options.
-- **Spelling integration:** the extension uses `include_spelling=False`, so
-  liblanguage's speller is not used and Writer continues to spell-check with
-  Hunspell. liblanguage 0.2.0 now exposes a public speller for the Morfologik
-  languages (Spanish, English variants, Italian, Slovak, Romanian and French;
-  `ll_engine_get_speller`, word/ignore/prohibit mutations); an
-  `XSpellChecker` integration is possible future work but not implemented.
+- **Spelling integration:** the native `XSpellChecker` covers the six
+  Morfologik languages (Spanish, English variants, Italian, Slovak, Romanian
+  and French); Galician and Danish spelling still rely on LibreOffice's
+  built-in Hunspell because liblanguage's public speller API does not expose
+  their optional Hunspell backend. LibreOffice handles personal dictionaries,
+  IgnoreAll and negative user dictionaries through its dispatcher. Spell
+  validation is very fast (~0.003 ms per word in C); suggestion generation is
+  heavier for French (tens to ~155 ms per unknown word) and is cached by the
+  extension (512 entries). Using the spellchecker loads the same language pack
+  as grammar checking (see the memory notes above).
 - **Field/footnote markers:** LibreOffice only reports the start position of
   fields and footnotes, not their expanded length. Errors crossing a marker are
   skipped, but an error entirely inside expanded field text could still pass.

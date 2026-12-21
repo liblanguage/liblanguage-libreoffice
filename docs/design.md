@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.5.1**.
+Extension **v0.6.0**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -293,8 +293,9 @@ replacement pairs, etc.).
 The extension calls the engine with
 `CheckOptions(include_spelling=False, max_suggestions=10)`:
 
-- Writer already spell-checks with Hunspell and has access to the user's
-  personal dictionaries; returning liblanguage spelling errors from the
+- Writer spell-checks through a separate `XSpellChecker` service (Hunspell or
+  the native liblanguage checker described in 2.10) and has access to the
+  user's personal dictionaries; returning liblanguage spelling errors from the
   proofreader would duplicate underlines and context-menu suggestions, and
   `isSpellChecker()` remains `false`.
 - `include_spelling=False` tells the C API to **skip the synthetic rule
@@ -305,8 +306,8 @@ The extension calls the engine with
 - liblanguage 0.2.0 also exposes a public speller for the Morfologik
   languages (`es`, English variants, `it`, `sk`, `ro`, `fr`;
   `ll_engine_get_speller`, `ll_speller_check/suggest`, add/remove
-  word/ignore/prohibit lists). A future `XSpellChecker` integration could use
-  it; this extension does not implement `XSpellChecker` yet.
+  word/ignore/prohibit lists), which the extension's native `XSpellChecker`
+  uses (see 2.10).
 
 ### 2.8 liblanguage 0.2.0 API additions
 
@@ -383,9 +384,51 @@ first-token/POS rule index internally.
   the largest XML rule set (6,984 rules including 1,673 style rules); checks
   remain interactive (~6–25 ms short sentence, ~55–115 ms for a
   ~170–590-char paragraph, `include_spelling=False`). Conformance for English
-  is ~30 s, French ~35 s and Spanish ~6 s. French spelling suggestions on a
-  paragraph with many misspellings take several seconds; the extension skips
-  spelling.
+  is ~30 s, French ~35 s and Spanish ~6 s. French spelling suggestion
+  generation can take 30–155 ms per unknown word; the proofreader skips
+  spelling and the native spellchecker caches suggestions.
+
+### 2.10 Native spell checker (`XSpellChecker`)
+
+`ll_proofreader.py` also registers
+`org.liblanguage.LibreOfficeSpellChecker` implementing the standard
+`com.sun.star.linguistic2.SpellChecker` service (`XSpellChecker`,
+`XSupportedLocales`, `XServiceInfo`/`XServiceName`/`XServiceDisplayName`).
+It is discovered automatically by `LinguisticServiceManager` and advertised
+in *Tools > Options > Language Settings > Writing Aids*.
+
+- **Locales:** 49 locales covering the six Morfologik languages with public
+  speller handles — Spanish (21 regions), English variants (9 regions with
+  `en-GB`/`en-AU`/`en-CA`/`en-NZ`/`en-ZA` selecting the variant dictionary),
+  French (6 regions), Italian (4), Slovak (1) and Romanian (2), plus the plain
+  base locales. Galician and Danish are intentionally not advertised by the
+  spellchecker because liblanguage exposes their internal Hunspell speller
+  only through the private tokenizer/spelling layer (`ll_engine_get_speller`
+  returns `LL_ERROR_NOT_SUPPORTED`).
+- **Engine reuse:** the spellchecker shares the module-level engine,
+  `Speller` handles and language packs with the grammar proofreader, so a
+  language loaded for one service is reused by the other (with the same
+  memory footprint per loaded language).
+- **Valid/accepted words:** `isValid` and `spell` evaluate the language
+  speller and handle uppercase words (`IsSpellUpperCase`), words with digits
+  (`IsSpellWithDigits`), hyphenated compounds (`IsSpellHyphenatedCompound`)
+  and apostrophe forms (French/Italian elisions such as `l'étudiant`,
+  `c'est`, `un'altra`, plus contractions/hyphen chains). Pure numbers and
+  non-alphabetic tokens are accepted.
+- **Suggestions:** `spell` returns a `SpellAlternatives` object implementing
+  `XSpellAlternatives` and `XSetSpellAlternatives` with failure type
+  `SPELLING_ERROR` and up to `MaxNumberOfSuggestions` (default 10) results.
+  Elision/hyphen pieces are reconstructed with their prefix/suffix so
+  `l'etudiant` suggests `l'étudiant`. A 512-entry LRU cache stores suggestion
+  tuples per `(code, word, limit)`.
+- **LibreOffice dictionaries:** the C++ `SpellCheckerDispatcher` cross-checks
+  our results against the user's positive/negative dictionaries, IgnoreAll
+  list and personal wordbooks, and uses `XSetSpellAlternatives` to merge
+  dictionary suggestions/failure types.
+- **Packaging:** no extra data or manifest entries are needed; the dictionaries
+  are already inside each bundled `.llpack`. Because the service is
+  discovered via `XSpellChecker`'s `XSupportedLocales`, LibreOffice's
+  `UpdateAll()` auto-populates `SpellCheckerList` in a fresh profile.
 
 ## 3. Implementation alternatives
 
@@ -456,9 +499,17 @@ first-token/POS rule index internally.
 `tests/run_uno_test.py` installs the `.oxt` into a temporary profile, launches
 a private headless `soffice` with a UNO socket, and checks:
 
-- **Component:** implementation name, service names, display name,
-  `isSpellChecker() == False`, 54 advertised locales, `hasLocale()` for
+- **Component:** proofreader implementation name, service names, display
+  name, `isSpellChecker() == False`, 54 advertised locales, `hasLocale()` for
   supported languages and rejection of an unsupported locale.
+- **Native spellchecker:** metadata and 49 advertised locales, rejection of
+  `gl`/`da`/unknown locales, `isValid`/`spell` agreement and failure types,
+  Spanish/English/French/Italian/Slovak/Romanian suggestions, `en-US` vs
+  `en-GB` dictionaries, French/Italian elisions (`l'étudiant`, `c'est`,
+  `l'uomo`), `IsSpellUpperCase`, `IsSpellWithDigits`,
+  `MaxNumberOfSuggestions`, `XSetSpellAlternatives`, and the
+  `LinguisticServiceManager` dispatcher via its `XSpellChecker1` language-id
+  overload.
 - **Proofreading (all eight languages):**
   - Spanish: `MAYUSCULAS_INICIO_FRASE` on `LA` → `La` (blue) and
     `DIACRITICS_02` on `Capitulo` → `Capítulo` (red); overlapping
@@ -504,7 +555,8 @@ a private headless `soffice` with a UNO socket, and checks:
 - **Service manager:** the proofreader is listed and configured for `es-ES`,
   `es-MX`, `es`, `fr-FR`, `fr-CA`, `fr`, `gl-ES`, `gl`, `it-IT`, `it`,
   `da-DK`, `da`, `sk-SK`, `sk`, `en-US`, `en-GB`, `en`, `ro-RO`, `ro-MD` and
-  `ro`.
+  `ro`. The spellchecker is listed and configured for `es-ES`/`es-MX`,
+  `fr-FR`/`fr-CA`, `it-IT`, `sk-SK`, `en-US`/`en-GB` and `ro-RO`.
 - **Writer:** hidden Writer documents with the corresponding `CharLocale`
   return the expected errors through
   `ProofreadingIterator.checkSentenceAtPosition` for all eight languages plus
@@ -534,7 +586,10 @@ and rule-index optimisations:
 | `en`, 51 chars with spelling errors (default → `include_spelling=False`) | ~54.0 ms → ~9.4 ms |
 | `fr`, 18-char sentence (`Il pas président.`) | ~8–11 ms |
 | `fr`, 174-char paragraph (`include_spelling=False`) | ~54–68 ms |
-| `fr`, 174-char paragraph with spelling enabled (18 misspellings) | ~4.1 s (speller suggestions; disabled by the extension) |
+| `fr`, 174-char paragraph with spelling enabled (18 misspellings) | ~4.1 s (speller suggestions; proofreader disables it) |
+| Spell `isValid`, valid word (`es`/`fr`/`en`) | ~0.002–0.003 ms per call in C |
+| Spell suggestions (`es` aleman / `en` speling / `fr` etudiant) | ~8 / ~7 / ~29 ms per unknown word |
+| Spell suggestions worst observed (`fr` maisonn / bonjor) | ~155 / ~126 ms (cached afterwards) |
 | `gl` 21 / `it` 38 / `da` 42 / `sk` 24 chars | ~1.5 / <0.1 / 0.1 / 0.2 ms |
 
 Conformance in Release is roughly ~5–6 s for Spanish, ~30 s for English and
@@ -553,13 +608,18 @@ after loading, but loading must not run concurrently with `ll_check`).
 
 Known limitations:
 
-1. **Spelling integration:** the extension sets `include_spelling=False`, so
-   liblanguage's speller is not run and Writer continues to spell-check with
-   Hunspell. liblanguage's public speller covers Spanish, English variants,
-   Italian, Slovak, Romanian and French (checks, suggestions,
-   add/ignore/prohibit words); using it in LibreOffice would mean
-   implementing `XSpellChecker`, which is optional future work rather than a
-   performance limitation.
+1. **Spelling/coverage:** the native `XSpellChecker` covers Spanish, English
+   variants, Italian, Slovak, Romanian and French. Galician and Danish
+   spelling still relies on LibreOffice's Hunspell because liblanguage's
+   public speller does not expose its internal optional Hunspell backend;
+   `XSpellChecker` is not advertised for them. The grammar proofreader keeps
+   `include_spelling=False` so single-word spelling is never duplicated; the
+   native spellchecker loads the same full language pack as grammar checking
+   (no speller-only lightweight loader yet), so using it for a language loads
+   that language's rules too (~100–210 MB single language). LibreOffice
+   handles personal/negative dictionaries and IgnoreAll through the
+   dispatcher, but liblanguage's own add/ignore/prohibit mutations are not
+   connected to LibreOffice dictionaries.
 2. **Options UI:** ignored rules now persist, but there is no dialog for
    enabling/disabling rules or categories, or for rules with `default="off"`
    (excluded by default). A future options page could follow the
@@ -578,8 +638,9 @@ Known limitations:
 4. **Field/footnote granularity:** only marker start positions are available,
    not expanded field lengths.
 5. **Unused proofreading properties:** `LineType` (underline style),
-   `FullCommentURL`, `SortedTextId`, `DocumentElementsCount` and spelling via
-   `isSpellChecker` are not used.
+   `FullCommentURL`, `SortedTextId` and `DocumentElementsCount` are not used
+   by the proofreader; spelling is provided by the separate `XSpellChecker`
+   service (`isSpellChecker()` remains `false`).
 6. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
    binaries and no Flatpak/Snap verification. GitHub Actions CI and a
    tag-driven release workflow (`.github/workflows/ci.yml` and

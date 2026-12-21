@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
-"""liblanguage grammar proofreader component for LibreOffice.
+"""liblanguage grammar proofreader and native spell checker for LibreOffice.
 
-Implements com.sun.star.linguistic2.XProofreader and calls the native
-liblanguage C library through its ctypes bindings (liblanguage.py) bundled
-next to this module.  Each callback checks one sentence range with
+Implements com.sun.star.linguistic2.XProofreader and
+com.sun.star.linguistic2.XSpellChecker, calling the native liblanguage C
+library through its ctypes bindings (liblanguage.py) bundled next to this
+module.  Each proofreading callback checks one sentence range with
 liblanguage's single-sentence entry point and reports UTF-16 based error spans
-relative to the whole paragraph.
+relative to the whole paragraph.  The spell checker exposes liblanguage's
+bundled dictionaries for the Morfologik languages (Spanish, English variants,
+Italian, Slovak, Romanian and French); Galician and Danish remain grammar-only
+because liblanguage's public speller API does not expose their Hunspell
+backend.
 
 Supported languages are discovered from the bundled language packs under
 data/<code>/ (language.llpack bundles produced with ll-data, or raw
@@ -37,10 +42,18 @@ import uno
 import unohelper
 
 from com.sun.star.lang import Locale, XServiceDisplayName, XServiceInfo, XServiceName
-from com.sun.star.linguistic2 import XProofreader
+from com.sun.star.linguistic2 import (
+    SpellFailure,
+    XProofreader,
+    XSetSpellAlternatives,
+    XSpellAlternatives,
+    XSpellChecker,
+)
 
 IMPL_NAME = "org.liblanguage.LibreOfficeProofreader"
 SERVICE_NAME = "com.sun.star.linguistic2.Proofreader"
+IMPL_NAME_SPELL = "org.liblanguage.LibreOfficeSpellChecker"
+SERVICE_NAME_SPELL = "com.sun.star.linguistic2.SpellChecker"
 DISPLAY_NAME = "liblanguage"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -113,6 +126,13 @@ _LOCALES = tuple(
     ]
 )
 
+# Languages whose liblanguage public speller handle is available. Galician and
+# Danish use the internal optional Hunspell backend and have no public speller.
+_SPELLER_LANGUAGE_CODES = frozenset({"es", "en", "it", "sk", "ro", "fr"})
+_SPELL_LOCALES = tuple(
+    locale for locale in _LOCALES if locale.Language in _SPELLER_LANGUAGE_CODES
+)
+
 MAX_SUGGESTIONS = 10      # same cap as LibreOffice's built-in LanguageTool checker
 CACHE_SIZE = 200          # cached sentence parses (code, sentence) -> matches
 PROOFREADING_MARKUP = 2   # com.sun.star.text.TextMarkupType.PROOFREADING
@@ -135,7 +155,9 @@ _TYPOGRAPHY_CATEGORIES = frozenset({
 _lock = threading.RLock()
 _engine = None
 _loaded_languages = set()
+_spellers = {}
 _match_cache: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()
+_suggest_cache: "OrderedDict[tuple[str, str, int], tuple]" = OrderedDict()
 _check_options = None
 
 
@@ -199,6 +221,17 @@ def _get_engine(code):
         except Exception:
             _log("diagnostics failed for %r:\n%s" % (code, traceback.format_exc()))
     return _engine
+
+
+def _get_speller(code):
+    """Return the cached liblanguage Speller for *code* (locked)."""
+    with _lock:
+        speller = _spellers.get(code)
+        if speller is None:
+            engine = _get_engine(code)
+            speller = engine.speller(code)
+            _spellers[code] = speller
+        return speller
 
 
 def _state_file_path(ctx):
@@ -524,9 +557,262 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
             return ignored
 
 
+class SpellAlternatives(unohelper.Base, XSpellAlternatives, XSetSpellAlternatives):
+    """UNO XSpellAlternatives result for a misspelled word."""
+
+    def __init__(self, word, locale, failure_type, alternatives=()):
+        self._word = word or ""
+        self._locale = locale
+        self._failure_type = int(failure_type)
+        self._alternatives = tuple(alternatives or ())
+
+    def getWord(self):
+        return self._word
+
+    def getLocale(self):
+        return self._locale
+
+    def getFailureType(self):
+        return self._failure_type
+
+    def getAlternativesCount(self):
+        return len(self._alternatives)
+
+    def getAlternatives(self):
+        return self._alternatives
+
+    def setAlternatives(self, alternatives):
+        self._alternatives = tuple(str(item) for item in (alternatives or ()))
+
+    def setFailureType(self, failure_type):
+        self._failure_type = int(failure_type)
+
+
+def _properties_dict(properties):
+    values = {}
+    for item in properties or ():
+        try:
+            values[item.Name] = item.Value
+        except Exception:
+            continue
+    return values
+
+
+def _prop_bool(properties, name, default):
+    if name not in properties:
+        return default
+    value = properties[name]
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false", "no")
+    return bool(value)
+
+
+def _prop_int(properties, name, default):
+    if name not in properties:
+        return default
+    try:
+        value = int(properties[name])
+    except Exception:
+        return default
+    return value if value > 0 else default
+
+
+def _spelling_options(properties):
+    values = _properties_dict(properties)
+    return {
+        "upper": _prop_bool(values, "IsSpellUpperCase", True),
+        "digits": _prop_bool(values, "IsSpellWithDigits", False),
+        "closed": _prop_bool(values, "IsSpellClosedCompound", True),
+        "hyphen": _prop_bool(values, "IsSpellHyphenatedCompound", True),
+        "max_suggestions": min(50, _prop_int(values, "MaxNumberOfSuggestions", MAX_SUGGESTIONS)),
+    }
+
+
+def _speller_word_misspelled(speller, word):
+    """Return True if *word* is misspelled according to liblanguage."""
+    return bool(speller.check(word))
+
+
+def _base_word_valid(speller, code, word, options):
+    if not word:
+        return True
+    if not any(ch.isalpha() for ch in word):
+        return True
+    if not options["upper"] and word.isupper():
+        return True
+    if not options["digits"] and any(ch.isdigit() for ch in word):
+        return True
+    candidates = [word]
+    if "\u2019" in word:
+        candidates.append(word.replace("\u2019", "'"))
+    for candidate in candidates:
+        if not _speller_word_misspelled(speller, candidate):
+            return True
+    return False
+
+
+def _word_is_valid(speller, code, word, options):
+    if _base_word_valid(speller, code, word, options):
+        return True
+    if options["hyphen"] and "-" in word:
+        parts = word.split("-")
+        if len(parts) > 1 and all(parts):
+            if all(_base_word_valid(speller, code, part, options) for part in parts):
+                return True
+    normalized = word.replace("\u2019", "'")
+    if "'" in normalized:
+        segments = normalized.split("'")
+        if len(segments) > 1 and all(segments):
+            if all(_base_word_valid(speller, code, part, options) for part in segments):
+                return True
+        # French elision: c'est, l'étudiant, qu'il, ...
+        for index, char in enumerate(normalized):
+            if char != "'":
+                continue
+            prefix = normalized[:index + 1]
+            suffix = normalized[index + 1:]
+            if (prefix and suffix
+                    and not _speller_word_misspelled(speller, prefix)
+                    and _base_word_valid(speller, code, suffix, options)):
+                return True
+    return False
+
+
+def _word_suggestions(speller, code, word, limit, options):
+    suggestions = []
+    normalized = word.replace("\u2019", "'")
+
+    def add(value):
+        if not value or value == word or value in suggestions:
+            return
+        suggestions.append(value)
+
+    # Prefer suggestions reconstructed from an elided/clitic suffix, e.g.
+    # l'etudiant -> l'étudiant, prennent-il -> prennent-ils.
+    if "'" in normalized:
+        for index, char in enumerate(normalized):
+            if char != "'":
+                continue
+            prefix = normalized[:index + 1]
+            suffix = normalized[index + 1:]
+            if not suffix:
+                continue
+            if _speller_word_misspelled(speller, suffix):
+                for candidate in speller.suggest(suffix, limit):
+                    add(prefix + candidate)
+    if "-" in word:
+        parts = word.split("-")
+        if len(parts) > 1 and all(parts):
+            for idx, part in enumerate(parts):
+                if _speller_word_misspelled(speller, part):
+                    for candidate in speller.suggest(part, limit):
+                        replaced = list(parts)
+                        replaced[idx] = candidate
+                        add("-".join(replaced))
+    for candidate in speller.suggest(word, limit):
+        add(candidate)
+    if "\u2019" in word:
+        for candidate in speller.suggest(normalized, limit):
+            add(candidate)
+    return tuple(suggestions[:limit])
+
+
+SUGGEST_CACHE_SIZE = 512
+
+
+def _cached_suggestions(code, speller, word, limit, options):
+    key = (code, word, limit)
+    with _lock:
+        cached = _suggest_cache.get(key)
+        if cached is not None:
+            _suggest_cache.move_to_end(key)
+            return cached
+    suggestions = _word_suggestions(speller, code, word, limit, options)
+    with _lock:
+        _suggest_cache[key] = suggestions
+        if len(_suggest_cache) > SUGGEST_CACHE_SIZE:
+            _suggest_cache.popitem(last=False)
+    return suggestions
+
+
+class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, XServiceDisplayName):
+    """Native XSpellChecker backed by liblanguage's bundled dictionaries."""
+
+    def __init__(self, ctx, *args):
+        self.ctx = ctx
+
+    # --- XServiceInfo -----------------------------------------------------
+    def getImplementationName(self):
+        return IMPL_NAME_SPELL
+
+    def supportsService(self, service_name):
+        return service_name == SERVICE_NAME_SPELL
+
+    def getSupportedServiceNames(self):
+        return (SERVICE_NAME_SPELL,)
+
+    # --- XServiceName -----------------------------------------------------
+    def getServiceName(self):
+        return IMPL_NAME_SPELL
+
+    # --- XServiceDisplayName ---------------------------------------------
+    def getServiceDisplayName(self, locale):
+        return DISPLAY_NAME
+
+    # --- XSupportedLocales (inherited by XSpellChecker) -------------------
+    def getLocales(self):
+        return _SPELL_LOCALES
+
+    def hasLocale(self, locale):
+        language = (getattr(locale, "Language", "") or "").lower()
+        return language in _SPELLER_LANGUAGE_CODES and language in _LANG_CODES
+
+    def _speller_for(self, locale):
+        code = _check_language_code(locale)
+        if not code or code not in _SPELLER_LANGUAGE_CODES:
+            return None, None
+        return code, _get_speller(code)
+
+    # --- XSpellChecker ----------------------------------------------------
+    def isValid(self, word, locale, properties):
+        try:
+            code, speller = self._speller_for(locale)
+            if speller is None:
+                return True
+            options = _spelling_options(properties)
+            return _word_is_valid(speller, code, word or "", options)
+        except Exception:
+            _log("isValid failed for %r:\n%s" % (
+                getattr(locale, "Language", "?"), traceback.format_exc()))
+            return True
+
+    def spell(self, word, locale, properties):
+        try:
+            code, speller = self._speller_for(locale)
+            if speller is None:
+                return None
+            options = _spelling_options(properties)
+            word = word or ""
+            if _word_is_valid(speller, code, word, options):
+                return None
+            suggestions = _cached_suggestions(
+                code, speller, word, options["max_suggestions"], options)
+            return SpellAlternatives(
+                word, locale, SpellFailure.SPELLING_ERROR, suggestions)
+        except Exception:
+            _log("spell failed for %r:\n%s" % (
+                getattr(locale, "Language", "?"), traceback.format_exc()))
+            return None
+
+
 g_ImplementationHelper = unohelper.ImplementationHelper()
 g_ImplementationHelper.addImplementation(
     LlProofreader,
     IMPL_NAME,
     (SERVICE_NAME,),
+)
+g_ImplementationHelper.addImplementation(
+    LlSpellChecker,
+    IMPL_NAME_SPELL,
+    (SERVICE_NAME_SPELL,),
 )
