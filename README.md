@@ -120,7 +120,7 @@ Python 3.14 / `libreoffice-pyuno`).
 ## Build and test
 
 ```console
-cd ~/Proyectos/Poc/liblanguage-libreoffice
+cd ~/Proyectos/liblanguage/liblanguage-libreoffice
 python3 tools/build_oxt.py
 python3 tests/run_uno_test.py
 ```
