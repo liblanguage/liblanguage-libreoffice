@@ -102,11 +102,11 @@ Python 3.14 / `libreoffice-pyuno`).
 ## Requirements
 
 - The [liblanguage](https://github.com/liblanguage/liblanguage) checkout
-  (pinned for CI/releases to tag `v0.2.1`) built in `../liblanguage`, with
+  (pinned for CI/releases to tag `v0.2.2`) built in `../liblanguage`, with
   `build/liblanguage.so`, `bindings/python/liblanguage.py` and `build/ll-data`.
 - Raw language data from
   [liblanguage-data](https://github.com/liblanguage/liblanguage-data) (pinned
-  tag `data-2026.12`), either fetched into `../liblanguage/data` with
+  tag `data-2026.12-lt68`), either fetched into `../liblanguage/data` with
   `python3 scripts/fetch_data.py` or checked out as `../liblanguage-data`.
   `tools/build_oxt.py` also accepts `--liblanguage DIR` and `--data-root DIR`.
   Note that liblanguage itself no longer commits raw data.
@@ -164,8 +164,8 @@ Pushing a `v*` tag whose name matches `<version>` in
 `extension/description.xml` (for example `v0.6.0`) runs
 `.github/workflows/release.yml`. The workflow:
 
-1. checks out `liblanguage/liblanguage` at `v0.2.1` and
-   `liblanguage/liblanguage-data` at `data-2026.12` (both pinned in the
+1. checks out `liblanguage/liblanguage` at `v0.2.2` and
+   `liblanguage/liblanguage-data` at `data-2026.12-lt68` (both pinned in the
    workflow `env`);
 2. builds liblanguage in Release and packages the extension with
    `tools/build_oxt.py --liblanguage .liblanguage --data-root .data-repo/data`;

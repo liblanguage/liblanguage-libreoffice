@@ -458,7 +458,7 @@ in *Tools > Options > Language Settings > Writing Aids*.
   (`.dll`) and macOS (`.dylib`) require platform builds and platform metadata
   in `description.xml`/manifest. The Python code and binding are portable.
 - Data packs and bundles: raw data now comes from the companion
-  `liblanguage-data` snapshot (`data-2026.12`), fetched into liblanguage's
+  `liblanguage-data` snapshot (`data-2026.12-lt68`), fetched into liblanguage's
   ignored `data/` directory by `scripts/fetch_data.py`; `tools/build_oxt.py`
   resolves `../liblanguage/data` first, then the sibling
   `../liblanguage-data/data` (or `--data-root`). It probes the compiled
@@ -644,8 +644,8 @@ Known limitations:
 6. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
    binaries and no Flatpak/Snap verification. GitHub Actions CI and a
    tag-driven release workflow (`.github/workflows/ci.yml` and
-   `release.yml`, pinned to `liblanguage/liblanguage@v0.2.1` and
-   `liblanguage/liblanguage-data@data-2026.12`) build and test the extension
+   `release.yml`, pinned to `liblanguage/liblanguage@v0.2.2` and
+   `liblanguage/liblanguage-data@data-2026.12-lt68`) build and test the extension
    and publish `.oxt` + SHA-256 assets on `v*` tags. The extension code is
    LGPL-2.1-or-later (`LICENSE` and `THIRD_PARTY_NOTICES.md` are included in
    the repository and `.oxt`); upstream data licenses (LGPL-2.1-or-later,
