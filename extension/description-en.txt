@@ -1,0 +1,5 @@
+Checks grammar and spelling while you write in Writer, on your own computer: the text is never sent anywhere.
+
+Languages: English, Spanish, Galician, Catalan (and Valencian), Asturian, Portuguese, French, Italian, German, Romanian, Danish, Slovak and Breton, with their regional variants. Galician and Danish have grammar only. Install or remove languages in Tools > Options > Language Settings > Offline Grammar Checker; the Internet is only used to download them.
+
+It uses the liblanguage library and the rules and dictionaries of LanguageTool. It is not an official LanguageTool product.

@@ -61,7 +61,7 @@ IMPL_NAME = "org.liblanguage.LibreOfficeProofreader"
 SERVICE_NAME = "com.sun.star.linguistic2.Proofreader"
 IMPL_NAME_SPELL = "org.liblanguage.LibreOfficeSpellChecker"
 SERVICE_NAME_SPELL = "com.sun.star.linguistic2.SpellChecker"
-DISPLAY_NAME = "liblanguage"
+DISPLAY_NAMES = {"en": "Offline Grammar Checker", "es": "Corrector gramatical sin conexión"}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIBRARY_PATH = os.path.join(HERE, "liblanguage_native.so")
@@ -280,6 +280,11 @@ def _language_changed(ctx, code, installed):
         _log("cannot announce the new languages:\n" + traceback.format_exc())
     if installed:
         _configure(manager, code, True)
+
+
+def _display_name(locale):
+    language = (getattr(locale, "Language", "") or "").lower()
+    return DISPLAY_NAMES.get(language, DISPLAY_NAMES["en"])
 
 
 def _tag_variant(locale):
@@ -594,7 +599,7 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
 
     # --- XServiceDisplayName ---------------------------------------------
     def getServiceDisplayName(self, locale):
-        return DISPLAY_NAME
+        return _display_name(locale)
 
     # --- XSupportedLocales (inherited by XProofreader) --------------------
     def hasLocale(self, locale):
@@ -896,7 +901,7 @@ class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, 
 
     # --- XServiceDisplayName ---------------------------------------------
     def getServiceDisplayName(self, locale):
-        return DISPLAY_NAME
+        return _display_name(locale)
 
     # --- XSupportedLocales (inherited by XSpellChecker) -------------------
     def getLocales(self):

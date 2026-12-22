@@ -1,0 +1,5 @@
+Revisa la gramática y la ortografía mientras escribe en Writer, en su propia computadora: el texto nunca se envía a ningún lado.
+
+Idiomas: español, gallego, catalán (y valenciano), asturiano, portugués, inglés, francés, italiano, alemán, rumano, danés, eslovaco y bretón, con sus variantes regionales. En gallego y danés revisa solo la gramática. Los idiomas se instalan y se quitan en Herramientas > Opciones > Idiomas y regiones > Corrector gramatical sin conexión; Internet solo se usa para descargarlos.
+
+Usa la biblioteca liblanguage y las reglas y los diccionarios de LanguageTool. No es un producto oficial de LanguageTool.

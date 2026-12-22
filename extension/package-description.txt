@@ -1,2 +1,0 @@
-liblanguage Grammar Checker
-Grammar checker for English (US/GB/AU/CA/NZ/ZA), Spanish, Galician, French, Italian, Portuguese (PT/BR/AO/MZ), German (DE/AT/CH), Catalan (and Valencian), Romanian, Danish, Slovak, Asturian and Breton, plus native spell checking for all of them except Galician and Danish, backed by the liblanguage C library. Colors underline by category and skips field/footnote markers.

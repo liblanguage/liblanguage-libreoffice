@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Options page to download and remove languages.
 
-Tools > Options > Language Settings > liblanguage. The page is
+Tools > Options > Language Settings > Offline Grammar Checker. The page is
 dialogs/languages.xdl and LibreOffice sends its events to LlOptionsHandler.
 Downloads run in a thread that goes on if the dialog is closed; everything that
 touches LibreOffice runs in its main thread, through com.sun.star.awt.AsyncCallback.
@@ -39,8 +39,8 @@ _NAMES = {
 }
 _TEXTS = {
     "en": {
-        "intro": "Select the languages to check. They are downloaded from the "
-                 "liblanguage releases on GitHub, only when you press Install.",
+        "intro": "Select the languages to check. They are downloaded from "
+                 "GitHub (liblanguage project), only when you press Install.",
         "install": "Install", "remove": "Remove", "cancel": "Cancel",
         "included": "included", "installed": "installed",
         "outdated": "update available", "missing": "not installed",
@@ -55,8 +55,8 @@ _TEXTS = {
         "decimal": ".",
     },
     "es": {
-        "intro": "Elija los idiomas que quiere corregir. Se descargan de las versiones "
-                 "de liblanguage en GitHub, solo al pulsar Instalar.",
+        "intro": "Elija los idiomas que quiere corregir. Se descargan de "
+                 "GitHub (proyecto liblanguage), solo al pulsar Instalar.",
         "install": "Instalar", "remove": "Quitar", "cancel": "Cancelar",
         "included": "incluido", "installed": "instalado",
         "outdated": "actualización disponible", "missing": "no instalado",

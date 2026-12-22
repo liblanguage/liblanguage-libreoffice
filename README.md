@@ -1,7 +1,14 @@
-# liblanguage Grammar Checker for LibreOffice
+# Offline Grammar Checker for LibreOffice
 
-A LibreOffice extension that exposes [liblanguage](../../liblanguage) as a
-grammar checker for LibreOffice Writer. It implements the standard UNO
+A LibreOffice extension that checks grammar and spelling in Writer on your own
+computer: the text is never sent anywhere. In Spanish it is called *Corrector
+gramatical sin conexión*. It uses the
+[liblanguage](https://github.com/liblanguage/liblanguage) library and the rules
+and dictionaries of LanguageTool, but it is not an official LanguageTool
+product. The names of the files, the repository and the identifiers keep
+`liblanguage`.
+
+It implements the standard UNO
 `com.sun.star.linguistic2.Proofreader` service, so Writer provides its native
 grammar checking UI: coloured underlines, the suggestion context menu and the
 native spelling/grammar dialog.
@@ -43,7 +50,7 @@ Python 3.14 / `libreoffice-pyuno`).
   and English `EN_A_VS_AN`/`EN_WORD_COHERENCY` are reported automatically.
 - **Two packages:** the complete one (79 MB) includes every language and needs
   no connection; the lite one (1.2 MB) includes none. *Tools > Options >
-  Language Settings > liblanguage* installs and removes languages one by one,
+  Language Settings > Offline Grammar Checker* installs and removes languages one by one,
   and they work without restarting LibreOffice.
 - **Downloads only on request:** languages come over HTTPS from the liblanguage
   release on GitHub that the extension was made for, and only when the user
@@ -89,7 +96,7 @@ Python 3.14 / `libreoffice-pyuno`).
 - **Automatic activation:** in a fresh profile both the grammar checker and
   the native spellchecker are automatically selected for their supported
   languages. If another grammar/spelling checker is active for a language,
-  select **liblanguage** under *Tools > Options > Language Settings > Writing
+  select **Offline Grammar Checker** under *Tools > Options > Language Settings > Writing
   Aids* (LibreOffice uses one checker per language).
 
 ## Repository layout
@@ -103,7 +110,7 @@ Python 3.14 / `libreoffice-pyuno`).
 | `extension/languages.json` | Size and SHA-256 of each published language pack (written by `tools/update_catalog.py`) |
 | `extension/description.xml` | Extension metadata (v0.8.0) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
-| `extension/package-description.txt` | Package description |
+| `extension/description-*.txt` | Text shown by the extension manager |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
 | `tools/update_catalog.py` | Updates `languages.json` from a liblanguage release |
 | `tests/test_languages.py` | Unit tests of the downloads, against a local server |
@@ -206,7 +213,7 @@ GUI. Download one of the two packages from
 [Releases](https://github.com/liblanguage/liblanguage-libreoffice/releases):
 
 - `liblanguage-libreoffice-lite.oxt`: then choose the languages in *Tools >
-  Options > Language Settings > liblanguage*.
+  Options > Language Settings > Offline Grammar Checker*.
 - `liblanguage-libreoffice.oxt`: every language, for computers without a
   connection.
 
@@ -220,7 +227,7 @@ unopkg list
 unopkg remove org.liblanguage.libreoffice
 ```
 
-Check *Tools > Options > Language Settings > Writing Aids* for **liblanguage**
+Check *Tools > Options > Language Settings > Writing Aids* for **Offline Grammar Checker**
 under grammar checking. In Writer, write text in one of the supported
 languages; errors are underlined and suggestions are available from the context
 menu and the native grammar dialog.

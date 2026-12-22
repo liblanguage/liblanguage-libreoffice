@@ -11,7 +11,8 @@
                         <value>org.liblanguage.libreoffice</value>
                     </prop>
                     <prop oor:name="Label">
-                        <value xml:lang="en">liblanguage</value>
+                        <value xml:lang="en">Offline Grammar Checker</value>
+                        <value xml:lang="es">Corrector gramatical sin conexión</value>
                     </prop>
                     <prop oor:name="OptionsPage">
                         <value>%origin%/dialogs/languages.xdl</value>

@@ -5,8 +5,8 @@
     <identifier value="org.liblanguage.libreoffice"/>
     <version value="0.8.0"/>
     <display-name>
-        <name lang="en">liblanguage Grammar Checker</name>
-        <name lang="es">Corrector gramatical liblanguage</name>
+        <name lang="en">Offline Grammar Checker</name>
+        <name lang="es">Corrector gramatical sin conexión</name>
     </display-name>
     <dependencies>
         <l:LibreOffice-minimal-version value="7.0" l:name="LibreOffice 7.0"/>
@@ -14,4 +14,8 @@
     <publisher>
         <name lang="en">liblanguage</name>
     </publisher>
+    <extension-description>
+        <src lang="en" xlink:href="description-en.txt"/>
+        <src lang="es" xlink:href="description-es.txt"/>
+    </extension-description>
 </description>

@@ -135,7 +135,10 @@ def test_component(ctx):
     check(proofreader.getImplementationName() == IMPL_NAME, "implementation name")
     check(proofreader.getSupportedServiceNames() == (SERVICE_NAME,),
           "supported service names")
-    check(proofreader.getServiceDisplayName(Locale("es", "ES", "")) == "liblanguage",
+    check(proofreader.getServiceDisplayName(Locale("es", "ES", ""))
+          == "Corrector gramatical sin conexión"
+          and proofreader.getServiceDisplayName(Locale("fr", "FR", ""))
+          == "Offline Grammar Checker",
           "service display name")
     check(proofreader.isSpellChecker() is False, "isSpellChecker must be False")
     check(proofreader.hasLocale(Locale("es", "MX", "")), "es-MX supported")
@@ -507,7 +510,8 @@ def test_spellchecker(ctx):
     check(checker.getSupportedServiceNames() == (SERVICE_NAME_SPELL,),
           "spellchecker supported services")
     check(checker.getServiceName() == IMPL_NAME_SPELL, "spellchecker service name")
-    check(checker.getServiceDisplayName(Locale("es", "ES", "")) == "liblanguage",
+    check(checker.getServiceDisplayName(Locale("es", "ES", ""))
+          == "Corrector gramatical sin conexión",
           "spellchecker display name")
     check(checker.supportsService(SERVICE_NAME_SPELL), "spellchecker supportsService")
     for locale in (Locale("es", "ES", ""), Locale("es", "MX", ""),

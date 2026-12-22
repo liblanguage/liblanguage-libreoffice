@@ -87,7 +87,7 @@ Consequences:
 - In an existing profile with another checker configured for one of those
   languages (e.g. LibreOffice's built-in `LanguageToolGrammarChecker` or the
   LanguageTool extension), the new checker is appended after it; the user must
-  select **liblanguage** in *Writing Aids*.
+  select **Offline Grammar Checker** in *Writing Aids*.
 - LibreOffice 26.2 ships its own `org.openoffice.lingu.LanguageToolGrammarChecker`
   in C++ (`libLanguageToollo.so`), which talks REST to a local LanguageTool
   server. It is available but disabled by default, so it does not interfere in
