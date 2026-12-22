@@ -5,9 +5,9 @@ into Writer, the data mapping decisions, implementation alternatives,
 measured performance, known limitations and next steps.
 
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
-x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.2.0
+x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.3.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.6.0**.
+Extension **v0.7.0**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -104,23 +104,32 @@ script only packages packs that the compiled native library can actually load
 (`ll_engine_load_language` probe), so a work-in-progress data directory in the
 liblanguage tree is never advertised.
 
-`getLocales()` currently advertises **54 locales**:
+`getLocales()` currently advertises **80 locales**:
 
-- plain `es`, `gl`, `fr`, `it`, `da`, `sk`, `en`, `ro`;
+- plain `es`, `gl`, `fr`, `it`, `da`, `sk`, `en`, `ro`, `ast`, `br`, `pt`, `de`,
+  `ca`;
 - 21 regional Spanish variants (`es-ES`, `es-MX`, ...);
 - `fr-FR`/`fr-BE`/`fr-CA`/`fr-CH`/`fr-LU`/`fr-MC`;
 - `gl-ES`, `it-IT`/`it-CH`/`it-SM`/`it-VA`, `da-DK`/`da-GL`, `sk-SK`,
   `ro-RO`/`ro-MD`;
-- `en-US`/`en-GB`/`en-AU`/`en-CA`/`en-NZ`/`en-IE`/`en-ZA`/`en-IN`/`en-SG`.
+- `en-US`/`en-GB`/`en-AU`/`en-CA`/`en-NZ`/`en-IE`/`en-ZA`/`en-IN`/`en-SG`;
+- `ast-ES`, `br-FR`,
+  `pt-PT`/`pt-BR`/`pt-AO`/`pt-MZ`/`pt-CV`/`pt-GW`/`pt-ST`/`pt-TL`,
+  `de-DE`/`de-AT`/`de-CH`/`de-LU`/`de-LI`/`de-BE`,
+  `ca-ES`/`ca-AD`/`ca-FR`/`ca-IT`;
+- `ca-ES-valencia`. LibreOffice passes tags like this one as
+  `Locale("qlt", "ES", "ca-ES-valencia")`: `Language` is not `ca`, and the tag is
+  in `Variant` (`_TAG_VARIANTS`).
 
 `hasLocale()` accepts any country/region for those base languages. Including
-the plain locales also populates the `es`/`gl`/`fr`/`it`/`da`/`sk`/`en`/`ro`
-keys in `GrammarCheckerList`, which makes BCP-47 fallbacks work for any
+the plain locales also populates their keys in `GrammarCheckerList`, which makes BCP-47 fallbacks work for any
 regional variant.
 
-`_check_language_code()` selects liblanguage's English regional variant codes:
-`en-GB`, `en-AU`, `en-CA`, `en-NZ` and `en-ZA` for those countries, and the
-base `en` code (US rules/dictionary) otherwise. French locales use the base
+`_check_language_code()` selects liblanguage's regional variant codes
+(`_LANGUAGE_VARIANTS`): `en-GB`, `en-AU`, `en-CA`, `en-NZ` and `en-ZA`; `pt-PT`,
+`pt-BR`, `pt-AO` and `pt-MZ`; `de-DE` (also Belgium and Luxembourg), `de-AT` and
+`de-CH` (also Liechtenstein); `ca-ES-valencia`. Other locales use the base code
+(for English, the US rules and dictionary). French locales use the base
 `fr` code. The Python binding resolves variant codes to the bundled `data/en`
 pack; liblanguage then loads the variant's grammar/style extras and speller
 dictionary.
@@ -303,9 +312,8 @@ The extension calls the engine with
   Measured on a 46-char misspelled Spanish sentence: ~69.5 ms by default vs
   ~2.8 ms with `include_spelling=False`; English 51 chars: ~54 ms vs ~9.4 ms.
 - `max_suggestions=10` enforces Writer's suggestion cap in the engine itself.
-- liblanguage 0.2.0 also exposes a public speller for the Morfologik
-  languages (`es`, English variants, `it`, `sk`, `ro`, `fr`;
-  `ll_engine_get_speller`, `ll_speller_check/suggest`, add/remove
+- liblanguage also exposes a public speller for every language except `gl` and
+  `da` (`ll_engine_get_speller`, `ll_speller_check/suggest`, add/remove
   word/ignore/prohibit lists), which the extension's native `XSpellChecker`
   uses (see 2.10).
 
@@ -363,17 +371,17 @@ first-token/POS rule index internally.
 - **Romanian:** `data/ro` adds the seventh language (457 rules, 1,154
   conformance examples; FSA5 dictionaries, `ro_RO` speller, SRX `ro_two`).
   Locale mapping includes `ro-RO`/`ro-MD`.
-- **French:** `data/fr` adds the eighth language (37 files, manifest
-  verified): 6,984 rules (5,311 grammar + 1,673 main `style.xml`) and
-  **17,872/17,872** conformance examples, 0 skipped filters/unsupported;
-  `FrenchWordTokenizer`/`FrenchTagger`, synthesis/number-to-words, XML +
-  global disambiguation (`disambiguation-global.xml`), all 14 French rule
-  filters, `FR_SPELLING_RULE` Morfologik speller and SRX `fr`. Bundle load is
-  ~1.1 s (~1.6 s XML), peak RSS ~180–236 MB, conformance ~35 s. Locale
-  mapping includes `fr-FR`/`fr-BE`/`fr-CA`/`fr-CH`/`fr-LU`/`fr-MC`. The
-  French pack currently focuses on XML grammar/style rules plus its speller
-  and filters: the generic Java-style native rules are not registered for
-  `fr` (e.g. `UPPERCASE_SENTENCE_START`/`WHITESPACE_RULE`/`COMMA_PARENTHESIS_WHITESPACE`
+- **French:** `data/fr` adds the eighth language (37 files, manifest verified):
+  6,984 rules (5,311 grammar + 1,673 main `style.xml`) and **17,872/17,872**
+  conformance examples, 0 skipped filters/unsupported;
+  `FrenchWordTokenizer`/`FrenchTagger`, synthesis/number-to-words, XML + global
+  disambiguation (`disambiguation-global.xml`), all 14 French rule filters,
+  `FR_SPELLING_RULE` Morfologik speller and SRX `fr`. Bundle load is ~1.1 s
+  (~1.6 s XML), peak RSS ~180–236 MB, conformance ~35 s. Locale mapping
+  includes `fr-FR`/`fr-BE`/`fr-CA`/`fr-CH`/`fr-LU`/`fr-MC`. The French pack
+  currently focuses on XML grammar/style rules plus its speller and filters:
+  the generic Java-style native rules are not registered for `fr` (e.g.
+  `UPPERCASE_SENTENCE_START`/`WHITESPACE_RULE`/`COMMA_PARENTHESIS_WHITESPACE`
   are absent; French typography uses its own XML rules such as
   `DOUBLES_ESPACES`).
 - **Java-style native rules:** generic native rules plus English
@@ -397,14 +405,17 @@ first-token/POS rule index internally.
 It is discovered automatically by `LinguisticServiceManager` and advertised
 in *Tools > Options > Language Settings > Writing Aids*.
 
-- **Locales:** 49 locales covering the six Morfologik languages with public
-  speller handles — Spanish (21 regions), English variants (9 regions with
+- **Locales:** 75 locales covering the languages with public speller handles —
+  Spanish (21 regions), English variants (9 regions with
   `en-GB`/`en-AU`/`en-CA`/`en-NZ`/`en-ZA` selecting the variant dictionary),
-  French (6 regions), Italian (4), Slovak (1) and Romanian (2), plus the plain
-  base locales. Galician and Danish are intentionally not advertised by the
-  spellchecker because liblanguage exposes their internal Hunspell speller
-  only through the private tokenizer/spelling layer (`ll_engine_get_speller`
-  returns `LL_ERROR_NOT_SUPPORTED`).
+  French (6 regions), Italian (4), Slovak (1), Romanian (2), Asturian (1),
+  Breton (1), Portuguese (8), German (6) and Catalan (5), plus the plain base
+  locales. Until v0.6.0 `en-GB`, `en-AU`, `en-CA`, `en-NZ` and `en-ZA` accepted
+  every word, because the variant code was looked up in the list of base codes.
+  Galician and Danish are intentionally not advertised by the spellchecker
+  because liblanguage exposes their internal Hunspell speller only through the
+  private tokenizer/spelling layer (`ll_engine_get_speller` returns
+  `LL_ERROR_NOT_SUPPORTED`).
 - **Engine reuse:** the spellchecker shares the module-level engine,
   `Speller` handles and language packs with the grammar proofreader, so a
   language loaded for one service is reused by the other (with the same
@@ -458,7 +469,7 @@ in *Tools > Options > Language Settings > Writing Aids*.
   (`.dll`) and macOS (`.dylib`) require platform builds and platform metadata
   in `description.xml`/manifest. The Python code and binding are portable.
 - Data packs and bundles: raw data now comes from the companion
-  `liblanguage-data` snapshot (`data-2026.12-lt68`), fetched into liblanguage's
+  `liblanguage-data` snapshot (`data-2026.12.1-lt68`), fetched into liblanguage's
   ignored `data/` directory by `scripts/fetch_data.py`; `tools/build_oxt.py`
   resolves `../liblanguage/data` first, then the sibling
   `../liblanguage-data/data` (or `--data-root`). It probes the compiled
@@ -487,8 +498,13 @@ in *Tools > Options > Language Settings > Writing Aids*.
   | `ro` | ~3.0 MB | 2.9 MB | Romanian (LGPL-2.1-or-later) |
   | `da` | ~3.8 MB | 3.9 MB | Danish (LGPL-2.1-or-later) |
   | `sk` | ~5.0 MB | 5.1 MB | Slovak (LGPL-2.1-or-later) |
+  | `de` | | 47.9 MB | German, variants, compound word lists and Hunspell dictionaries (LGPL-2.1-or-later / CC-BY-SA-4.0 / GPL / Apache-2.0) |
+  | `ca` | | 19.5 MB | Catalan and Valencian (LGPL-2.1-or-later) |
+  | `pt` | | 12.2 MB | Portuguese and variants (LGPL-2.1-or-later) |
+  | `br` | | 4.5 MB | Breton (LGPL-2.1-or-later / GPL) |
+  | `ast` | | 1.7 MB | Asturian (LGPL-2.1-or-later / GPL-3.0) |
 
-  The resulting `.oxt` is ~35.1 MB (~33.5 MiB) compressed; extracted it holds
+  The resulting `.oxt` is ~78.9 MB compressed; extracted it holds
   the stored bundles plus the native library. `description.xml` declares
   `LibreOffice 7.0+` as minimum; only 26.2 has been tested.
 
@@ -500,9 +516,9 @@ in *Tools > Options > Language Settings > Writing Aids*.
 a private headless `soffice` with a UNO socket, and checks:
 
 - **Component:** proofreader implementation name, service names, display
-  name, `isSpellChecker() == False`, 54 advertised locales, `hasLocale()` for
+  name, `isSpellChecker() == False`, 80 advertised locales, `hasLocale()` for
   supported languages and rejection of an unsupported locale.
-- **Native spellchecker:** metadata and 49 advertised locales, rejection of
+- **Native spellchecker:** metadata and 75 advertised locales, rejection of
   `gl`/`da`/unknown locales, `isValid`/`spell` agreement and failure types,
   Spanish/English/French/Italian/Slovak/Romanian suggestions, `en-US` vs
   `en-GB` dictionaries, French/Italian elisions (`l'étudiant`, `c'est`,
@@ -510,7 +526,10 @@ a private headless `soffice` with a UNO socket, and checks:
   `MaxNumberOfSuggestions`, `XSetSpellAlternatives`, and the
   `LinguisticServiceManager` dispatcher via its `XSpellChecker1` language-id
   overload.
-- **Proofreading (all eight languages):**
+- **Languages added in v0.7.0:** a grammar error in Breton, Portuguese (PT, BR),
+  German (DE, CH), Catalan and Valencian, both directly and through Writer, and
+  valid and misspelled words in each of them, Asturian, `de-AT` and `en-GB`.
+- **Proofreading (first eight languages):**
   - Spanish: `MAYUSCULAS_INICIO_FRASE` on `LA` → `La` (blue) and
     `DIACRITICS_02` on `Capitulo` → `Capítulo` (red); overlapping
     `DIACRITICS_01` is removed by `CleanOverlappingFilter`;
@@ -550,7 +569,7 @@ a private headless `soffice` with a UNO socket, and checks:
 - **Bundles and tests:** the build packages every language as a
   `language.llpack` bundle (compiled rule packs including variant extras,
   dictionaries, models, SRX, wordlists, licenses, manifest); tests load all
-  eight languages (including the English GB variant) from those staged
+  languages from those staged
   bundles inside the installed `.oxt`.
 - **Service manager:** the proofreader is listed and configured for `es-ES`,
   `es-MX`, `es`, `fr-FR`, `fr-CA`, `fr`, `gl-ES`, `gl`, `it-IT`, `it`,
@@ -559,10 +578,11 @@ a private headless `soffice` with a UNO socket, and checks:
   `fr-FR`/`fr-CA`, `it-IT`, `sk-SK`, `en-US`/`en-GB` and `ro-RO`.
 - **Writer:** hidden Writer documents with the corresponding `CharLocale`
   return the expected errors through
-  `ProofreadingIterator.checkSentenceAtPosition` for all eight languages plus
-  `en-GB`. For the two-sentence Spanish document, the first sentence returns
-  one error and the second returns its one diacritics error with absolute
-  paragraph spans; `startProofreading` marks the paragraph checked.
+  `ProofreadingIterator.checkSentenceAtPosition` for all languages except
+  Asturian (spelling only in the tests), plus `en-GB`. For the two-sentence
+  Spanish document, the first sentence returns one error and the second returns
+  its one diacritics error with absolute paragraph spans; `startProofreading`
+  marks the paragraph checked.
 
 Expected final output: `ALL TESTS PASSED`.
 
@@ -608,18 +628,17 @@ after loading, but loading must not run concurrently with `ll_check`).
 
 Known limitations:
 
-1. **Spelling/coverage:** the native `XSpellChecker` covers Spanish, English
-   variants, Italian, Slovak, Romanian and French. Galician and Danish
-   spelling still relies on LibreOffice's Hunspell because liblanguage's
-   public speller does not expose its internal optional Hunspell backend;
-   `XSpellChecker` is not advertised for them. The grammar proofreader keeps
-   `include_spelling=False` so single-word spelling is never duplicated; the
-   native spellchecker loads the same full language pack as grammar checking
-   (no speller-only lightweight loader yet), so using it for a language loads
-   that language's rules too (~100–210 MB single language). LibreOffice
-   handles personal/negative dictionaries and IgnoreAll through the
-   dispatcher, but liblanguage's own add/ignore/prohibit mutations are not
-   connected to LibreOffice dictionaries.
+1. **Spelling/coverage:** the native `XSpellChecker` covers every language
+   except Galician and Danish. Their spelling still relies on LibreOffice's
+   Hunspell because liblanguage's public speller does not expose its internal
+   optional Hunspell backend; `XSpellChecker` is not advertised for them. The
+   grammar proofreader keeps `include_spelling=False` so single-word spelling
+   is never duplicated; the native spellchecker loads the same full language
+   pack as grammar checking (no speller-only lightweight loader yet), so using
+   it for a language loads that language's rules too (~100–210 MB single
+   language). LibreOffice handles personal/negative dictionaries and IgnoreAll
+   through the dispatcher, but liblanguage's own add/ignore/prohibit mutations
+   are not connected to LibreOffice dictionaries.
 2. **Options UI:** ignored rules now persist, but there is no dialog for
    enabling/disabling rules or categories, or for rules with `default="off"`
    (excluded by default). A future options page could follow the
@@ -643,14 +662,14 @@ Known limitations:
    service (`isSpellChecker()` remains `false`).
 6. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
    binaries and no Flatpak/Snap verification. GitHub Actions CI and a
-   tag-driven release workflow (`.github/workflows/ci.yml` and
-   `release.yml`, pinned to `liblanguage/liblanguage@v0.2.2` and
-   `liblanguage/liblanguage-data@data-2026.12-lt68`) build and test the extension
-   and publish `.oxt` + SHA-256 assets on `v*` tags. The extension code is
-   LGPL-2.1-or-later (`LICENSE` and `THIRD_PARTY_NOTICES.md` are included in
-   the repository and `.oxt`); upstream data licenses (LGPL-2.1-or-later,
-   CC-BY-SA-4.0, MPL-2.0, Apache-2.0) are preserved in each bundle and beside
-   each bundle.
+   tag-driven release workflow (`.github/workflows/ci.yml` and `release.yml`,
+   pinned to `liblanguage/liblanguage@v0.3.0` and
+   `liblanguage/liblanguage-data@data-2026.12.1-lt68`) build and test the
+   extension and publish `.oxt` + SHA-256 assets on `v*` tags. The extension
+   code is LGPL-2.1-or-later (`LICENSE` and `THIRD_PARTY_NOTICES.md` are
+   included in the repository and `.oxt`); upstream data licenses
+   (LGPL-2.1-or-later, CC-BY-SA-4.0, MPL-2.0, Apache-2.0) are preserved in each
+   bundle and beside each bundle.
 7. **Visual GUI verification:** headless tests validate real Writer
    processing, colours as properties, sentence-ranged proofreading and the
    native proofreading paths; a manual GUI smoke test (underlines/colours,

@@ -49,6 +49,17 @@ BUNDLE_METADATA = {
     "fr": ("LGPL-2.1-or-later AND CC-BY-SA-4.0 AND MPL-2.0",
            "LanguageTool French data, French POS dictionary, Dicollecte/Hunspell spelling lists and style rules",
            _LT_SOURCE),
+    "ast": ("LGPL-2.1-or-later AND GPL-3.0-or-later",
+            "LanguageTool Asturian data and asturian-pos-dict", _LT_SOURCE),
+    "br": ("LGPL-2.1-or-later AND GPL-2.0-or-later",
+           "LanguageTool Breton data and dictionaries", _LT_SOURCE),
+    "pt": ("LGPL-2.1-or-later",
+           "LanguageTool Portuguese data/variants and portuguese-pos-dict", _LT_SOURCE),
+    "de": ("LGPL-2.1-or-later AND CC-BY-SA-4.0 AND GPL-2.0-or-later AND Apache-2.0",
+           "LanguageTool German data/variants, german-pos-dict, Hunspell dictionaries "
+           "and jWordSplitter word lists", _LT_SOURCE),
+    "ca": ("LGPL-2.1-or-later",
+           "LanguageTool Catalan data/variants and catalan-pos-dict", _LT_SOURCE),
 }
 _DEFAULT_BUNDLE_METADATA = (
     "LGPL-2.1-or-later", "liblanguage language data", _LT_SOURCE)
@@ -167,9 +178,9 @@ def copy_tree(src: Path, dst: Path) -> None:
 
 def copy_license_files(src_dir: Path, dst_dir: Path) -> None:
     """Keep upstream license/notice texts visible beside the binary bundle."""
-    prefixes = ("LICENSE", "NOTICE", "COPYING", "LICENCES", "README")
+    prefixes = ("LICENSE", "NOTICE", "COPYING", "LICENCES")
     for item in sorted(src_dir.rglob("*")):
-        if item.is_file() and item.name.startswith(prefixes):
+        if item.is_file() and (item.name.startswith(prefixes) or "README" in item.name):
             target = dst_dir / item.relative_to(src_dir)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(item, target)

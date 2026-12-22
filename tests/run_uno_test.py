@@ -12,8 +12,9 @@ headless soffice instance with a UNO socket, and verifies:
    (including after a non-BMP emoji), suggestions, LineColor properties,
    sentence boundaries, mixed-language ranges and ignoreRule/resetIgnoreRules
    in English (including the GB variant), Spanish, Galician, French, Italian,
-   Romanian, Danish and Slovak, plus generic native rules;
-3. the native XSpellChecker exposes the bundled Morfologik dictionaries
+   Romanian, Danish, Slovak, Breton, Portuguese, German and Catalan (including
+   Valencian), plus generic native rules;
+3. the native XSpellChecker exposes the bundled dictionaries
    (locales, validity, suggestions, variants, properties and dispatcher);
 4. synthetic Morfologik spelling rules and errors crossing field/footnote
    markers are filtered;
@@ -100,6 +101,33 @@ def check(condition, message):
         raise AssertionError(message)
 
 
+# Languages added in 0.7.0: (locale, sentence, rule, wrong word or None, suggestion).
+VALENCIAN = Locale("qlt", "ES", "ca-ES-valencia")
+NEW_LANGUAGE_SENTENCES = (
+    (Locale("br", "FR", ""), "Me a zo o vont da France.", "BR_TOPO", "France", "Frañs"),
+    (Locale("pt", "PT", ""), "Os menino foram embora.", "A_NOUN_VERB", None, None),
+    (Locale("pt", "BR", ""), "Eu fui de autocarro para o trabalho.",
+     "PT_BR_SIMPLE_REPLACE_AUTOCARRO", "autocarro", "ônibus"),
+    (Locale("de", "DE", ""), "Ich gehe in das Garten.", "DE_AGREEMENT", "das Garten", "den Garten"),
+    (Locale("de", "CH", ""), "Er sagte das er kommt.", "KOMMA_DASS", None, None),
+    (Locale("ca", "ES", ""), "Aquesta és la meua casa.", "EXIGEIX_POSSESSIUS_V", "meua", "meva"),
+    (VALENCIAN, "El meva casa és gran.", "CONCORDANCES_DET_POSSESSIU", None, "La meua"),
+)
+# (locale, valid words, misspelled word, suggestion)
+NEW_LANGUAGE_WORDS = (
+    (Locale("en", "GB", ""), ("colour",), "color", "colour"),
+    (Locale("ast", "ES", ""), ("pallabra", "l’hermanu"), "pallabrra", "pallabra"),
+    (Locale("br", "FR", ""), ("gwirionez", "c'hoar", "c’hoar"), "gwirionezz", "gwirionez"),
+    (Locale("pt", "PT", ""), ("facto", "diz-se"), "propozição", "proposição"),
+    (Locale("pt", "BR", ""), ("fato", "anônimo"), "anónimo", "anônimo"),
+    (Locale("de", "DE", ""), ("Straße", "Haustürschlüssel"), "Strasse", "Straße"),
+    (Locale("de", "AT", ""), ("Jänner",), "Fehlre", "Fehler"),
+    (Locale("de", "CH", ""), ("Strasse",), "Straße", "Strasse"),
+    (Locale("ca", "ES", ""), ("col·legi", "l'home", "menja-t'els"), "paraulla", "paraula"),
+    (VALENCIAN, ("meua", "s'ho"), "paraulla", "paraula"),
+)
+
+
 def test_component(ctx):
     smgr = ctx.ServiceManager
     proofreader = smgr.createInstanceWithContext(IMPL_NAME, ctx)
@@ -125,7 +153,31 @@ def test_component(ctx):
                      ("en", ""), ("en", "US"), ("en", "GB"), ("ro", ""), ("ro", "RO"),
                      ("fr", ""), ("fr", "FR"), ("fr", "CA")):
         check(expected in locales, "advertised locales missing %r: %r" % (expected, locales))
+    check(len(proofreader.getLocales()) == 80,
+          "expected 80 locales, got %d" % len(proofreader.getLocales()))
+    for locale in (Locale("ast", "ES", ""), *(item[0] for item in NEW_LANGUAGE_SENTENCES)):
+        check(proofreader.hasLocale(locale), "missing locale %r" % (locale,))
+    check(not proofreader.hasLocale(Locale("qlt", "XX", "xx-XX-unknown")),
+          "unknown BCP 47 tags must be unsupported")
     print("component metadata and locales OK (%d locales)" % len(locales))
+
+    for locale, sample, rule, word, suggestion in NEW_LANGUAGE_SENTENCES:
+        found = [e for e in proofreader.doProofreading(
+            "doc-new", sample, locale, 0, utf16_len(sample), ()).aErrors
+            if e.aRuleIdentifier == rule]
+        name = locale.Variant or "%s-%s" % (locale.Language, locale.Country)
+        check(len(found) == 1, "%s: %s not reported" % (name, rule))
+        if word:
+            check(slice_utf16(sample, found[0].nErrorStart, found[0].nErrorLength) == word,
+                  "%s: span of %s" % (name, rule))
+        if suggestion:
+            check(suggestion in found[0].aSuggestions,
+                  "%s: suggestions %r" % (name, found[0].aSuggestions))
+        print("%s doProofreading OK" % name)
+    sample = "Aquesta és la meua casa."
+    check(not proofreader.doProofreading(
+        "doc-new", sample, VALENCIAN, 0, utf16_len(sample), ()).aErrors,
+        "Valencian must accept meua")
 
     text = "LA semana pasada no vino. El niño Capitulo 3 es malo."
     res = proofreader.doProofreading(
@@ -422,6 +474,11 @@ def test_service_manager(ctx):
         configured = list(lsm.getConfiguredServices(SERVICE_NAME, locale))
         check(IMPL_NAME in configured,
               "not configured for %s-%s: %r" % (locale.Language, locale.Country, configured))
+    for locale in (Locale("ast", "ES", ""), *(item[0] for item in NEW_LANGUAGE_SENTENCES)):
+        check(IMPL_NAME in lsm.getConfiguredServices(SERVICE_NAME, locale),
+              "proofreader not configured for %r" % (locale,))
+        check(IMPL_NAME_SPELL in lsm.getConfiguredServices(SERVICE_NAME_SPELL, locale),
+              "spellchecker not configured for %r" % (locale,))
     print("configured for all supported language locales OK")
 
     spell_available = list(lsm.getAvailableServices(
@@ -463,7 +520,7 @@ def test_spellchecker(ctx):
     check(not checker.hasLocale(Locale("da", "DK", "")), "da must not be a spell locale")
     check(not checker.hasLocale(Locale("xx", "XX", "")), "xx must not be a spell locale")
     locales = {(l.Language, l.Country) for l in checker.getLocales()}
-    check(len(locales) == 49, "expected 49 spellchecker locales, got %d" % len(locales))
+    check(len(locales) == 75, "expected 75 spellchecker locales, got %d" % len(locales))
     for expected in (("es", ""), ("es", "ES"), ("es", "MX"),
                      ("en", ""), ("en", "US"), ("en", "GB"),
                      ("fr", ""), ("fr", "FR"), ("fr", "CA"),
@@ -541,6 +598,16 @@ def test_spellchecker(ctx):
         check(suggestion in tuple(alternatives.getAlternatives()),
               "%s suggestions: %r" % (bad, tuple(alternatives.getAlternatives())))
     print("Italian/Slovak/Romanian spellchecker OK")
+
+    for locale, good_words, bad, suggestion in NEW_LANGUAGE_WORDS:
+        name = locale.Variant or "%s-%s" % (locale.Language, locale.Country)
+        for good in good_words:
+            check(spell_check(good, locale)[0], "%s: %s should be valid" % (name, good))
+        valid, alternatives = spell_check(bad, locale)
+        check(not valid, "%s: %s should be invalid" % (name, bad))
+        check(suggestion in alternatives.getAlternatives(),
+              "%s: %s suggestions %r" % (name, bad, alternatives.getAlternatives()))
+    print("variant and new language spellchecker OK")
 
     upper_off = (prop("IsSpellUpperCase", False),)
     check(spell_check("ETUDIANT", fr_locale, upper_off)[0],
@@ -707,6 +774,7 @@ def test_writer(ctx):
         (Locale("en", "GB", ""), "I like the movie theater.", "MOVIE_THEATER_CINEMA"),
         (Locale("ro", "RO", ""), "Eu veneau adesea la el.", "EU_VENEAU"),
         (Locale("fr", "FR", ""), "Il pas président.", "PRONSUJ_NONVERBE"),
+        *((item[0], item[1], item[2]) for item in NEW_LANGUAGE_SENTENCES),
     ):
         errors, _, _ = writer_errors(sample, locale)
         rules = [e.aRuleIdentifier for e in errors]

@@ -7,16 +7,17 @@ library through its ctypes bindings (liblanguage.py) bundled next to this
 module.  Each proofreading callback checks one sentence range with
 liblanguage's single-sentence entry point and reports UTF-16 based error spans
 relative to the whole paragraph.  The spell checker exposes liblanguage's
-bundled dictionaries for the Morfologik languages (Spanish, English variants,
-Italian, Slovak, Romanian and French); Galician and Danish remain grammar-only
+bundled dictionaries for every language except Galician and Danish, which
+remain grammar-only
 because liblanguage's public speller API does not expose their Hunspell
 backend.
 
 Supported languages are discovered from the bundled language packs under
 data/<code>/ (language.llpack bundles produced with ll-data, or raw
 grammar.xml data; the build script only packages packs whose C loader is
-compiled into liblanguage: English with its regional variants, Spanish,
-Galician, French, Italian, Romanian, Danish and Slovak).  Errors are coloured via the
+compiled into liblanguage: English, Portuguese, German and Catalan with their
+regional variants, Spanish, Galician, French, Italian, Romanian, Danish, Slovak,
+Asturian and Breton).  Errors are coloured via the
 LineColor property (red for
 spelling/diacritics, blue for typography/punctuation, orange for grammar) and
 errors overlapping field/footnote markers passed in aProperties are skipped.
@@ -84,10 +85,15 @@ _LANGUAGE_REGIONS = {
     "sk": ("SK",),
     "en": ("US", "GB", "AU", "CA", "NZ", "IE", "ZA", "IN", "SG"),
     "ro": ("RO", "MD"),
+    "ast": ("ES",),
+    "br": ("FR",),
+    "pt": ("PT", "BR", "AO", "MZ", "CV", "GW", "ST", "TL"),
+    "de": ("DE", "AT", "CH", "LU", "LI", "BE"),
+    "ca": ("ES", "AD", "FR", "IT"),
 }
 
-# English regional variants loaded by liblanguage. Other English locales use
-# the base "en" code (US default rules/dictionary).
+# Regional variants loaded by liblanguage. Other locales use the base code
+# (for English, the US rules and dictionary).
 _LANGUAGE_VARIANTS = {
     "en": {
         "GB": "en-GB",
@@ -96,7 +102,32 @@ _LANGUAGE_VARIANTS = {
         "NZ": "en-NZ",
         "ZA": "en-ZA",
     },
+    "pt": {
+        "PT": "pt-PT",
+        "BR": "pt-BR",
+        "AO": "pt-AO",
+        "MZ": "pt-MZ",
+    },
+    "de": {
+        "DE": "de-DE",
+        "AT": "de-AT",
+        "CH": "de-CH",
+        # Belgium and Luxembourg write like Germany, Liechtenstein uses the
+        # Swiss spelling without "ß".
+        "BE": "de-DE",
+        "LU": "de-DE",
+        "LI": "de-CH",
+    },
 }
+
+# Locales that only a full BCP 47 tag can express: LibreOffice sets Language
+# to "qlt" and Variant to the tag. Tag (lower case) -> (language, engine code).
+_TAG_VARIANTS = {
+    "ca-es-valencia": ("ca", "ca-ES-valencia"),
+    "ca-valencia": ("ca", "ca-ES-valencia"),
+    "ca-es-balear": ("ca", "ca-ES-balear"),
+}
+_TAG_LOCALES = {"ca": (Locale("qlt", "ES", "ca-ES-valencia"),)}
 
 
 def _discover_language_codes():
@@ -124,14 +155,14 @@ _LOCALES = tuple(
         for code in SUPPORTED_LANGUAGES
         for region in _LANGUAGE_REGIONS.get(code, ())
     ]
+    + [locale for code in SUPPORTED_LANGUAGES for locale in _TAG_LOCALES.get(code, ())]
 )
 
 # Languages whose liblanguage public speller handle is available. Galician and
 # Danish use the internal optional Hunspell backend and have no public speller.
-_SPELLER_LANGUAGE_CODES = frozenset({"es", "en", "it", "sk", "ro", "fr"})
-_SPELL_LOCALES = tuple(
-    locale for locale in _LOCALES if locale.Language in _SPELLER_LANGUAGE_CODES
-)
+_SPELLER_LANGUAGE_CODES = frozenset({
+    "es", "en", "it", "sk", "ro", "fr", "ast", "br", "pt", "de", "ca",
+})
 
 MAX_SUGGESTIONS = 10      # same cap as LibreOffice's built-in LanguageTool checker
 CACHE_SIZE = 200          # cached sentence parses (code, sentence) -> matches
@@ -172,20 +203,40 @@ def _log(message):
         pass
 
 
+def _tag_variant(locale):
+    """Return (language, engine code) for a "qlt" locale, or None."""
+    if (getattr(locale, "Language", "") or "").lower() != "qlt":
+        return None
+    return _TAG_VARIANTS.get((getattr(locale, "Variant", "") or "").lower())
+
+
+def _locale_language(locale):
+    """Return the base language of *locale* in lower case ("" if unknown)."""
+    tagged = _tag_variant(locale)
+    return tagged[0] if tagged else (getattr(locale, "Language", "") or "").lower()
+
+
 def _language_code(locale):
-    language = (getattr(locale, "Language", "") or "").lower()
-    return _LANG_CODES.get(language)
+    return _LANG_CODES.get(_locale_language(locale))
 
 
 def _check_language_code(locale):
-    """Return the engine language/variant code for proofreading *locale*."""
-    language = (getattr(locale, "Language", "") or "").lower()
+    """Return the engine language/variant code for *locale*."""
+    language = _locale_language(locale)
     base = _LANG_CODES.get(language)
     if not base:
         return None
+    tagged = _tag_variant(locale)
+    if tagged:
+        return tagged[1]
     country = (getattr(locale, "Country", "") or "").upper()
     variant = _LANGUAGE_VARIANTS.get(language, {}).get(country)
     return variant or base
+
+
+_SPELL_LOCALES = tuple(
+    locale for locale in _LOCALES if _language_code(locale) in _SPELLER_LANGUAGE_CODES
+)
 
 
 def _utf16_length(text):
@@ -533,7 +584,7 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
     def ignoreRule(self, rule_identifier, locale):
         rid = rule_identifier or ""
         base_id = rid.split("[", 1)[0]
-        language = (getattr(locale, "Language", "") or "").lower() if locale is not None else ""
+        language = _locale_language(locale) if locale is not None else ""
         with _lock:
             target = self._ignored_global if not language else \
                 self._ignored_by_language.setdefault(language, set())
@@ -550,7 +601,7 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
                 self._state_path, self._ignored_global, self._ignored_by_language)
 
     def _ignored_for(self, locale):
-        language = (getattr(locale, "Language", "") or "").lower()
+        language = _locale_language(locale)
         with _lock:
             ignored = set(self._ignored_global)
             ignored.update(self._ignored_by_language.get(language, ()))
@@ -645,6 +696,8 @@ def _base_word_valid(speller, code, word, options):
     candidates = [word]
     if "\u2019" in word:
         candidates.append(word.replace("\u2019", "'"))
+    if "'" in word:  # the Breton dictionary only has "\u2019" (c\u2019hoar)
+        candidates.append(word.replace("'", "\u2019"))
     for candidate in candidates:
         if not _speller_word_misspelled(speller, candidate):
             return True
@@ -657,7 +710,7 @@ def _word_is_valid(speller, code, word, options):
     if options["hyphen"] and "-" in word:
         parts = word.split("-")
         if len(parts) > 1 and all(parts):
-            if all(_base_word_valid(speller, code, part, options) for part in parts):
+            if all(_word_is_valid(speller, code, part, options) for part in parts):
                 return True
     normalized = word.replace("\u2019", "'")
     if "'" in normalized:
@@ -764,13 +817,12 @@ class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, 
         return _SPELL_LOCALES
 
     def hasLocale(self, locale):
-        language = (getattr(locale, "Language", "") or "").lower()
-        return language in _SPELLER_LANGUAGE_CODES and language in _LANG_CODES
+        return _language_code(locale) in _SPELLER_LANGUAGE_CODES
 
     def _speller_for(self, locale):
-        code = _check_language_code(locale)
-        if not code or code not in _SPELLER_LANGUAGE_CODES:
+        if not self.hasLocale(locale):
             return None, None
+        code = _check_language_code(locale)
         return code, _get_speller(code)
 
     # --- XSpellChecker ----------------------------------------------------

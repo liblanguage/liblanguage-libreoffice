@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.6.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.7.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -16,22 +16,22 @@ Python 3.14 / `libreoffice-pyuno`).
 - **Native Writer integration:** implements `XProofreader` /
   `XSupportedLocales` and uses the standard UNO proofreading interface.
 - **Native spell checker (`XSpellChecker`):** exposes liblanguage's bundled
-  Morfologik dictionaries through the standard UNO `SpellChecker` service for
-  Spanish, English variants (US/GB/AU/CA/NZ/ZA), Italian, Slovak, Romanian and
-  French (49 advertised locales). It shares the same engine and loaded
-  language packs as the grammar checker, handles elisions/hyphenated words
-  and LibreOffice's temporary spelling properties, and lets the LibreOffice
-  dispatcher apply personal/negative dictionaries and IgnoreAll entries.
-  Galician and Danish remain grammar-only because liblanguage's public
-  speller does not expose their internal Hunspell backend.
-- **Eight languages plus English variants:** English (US/GB/AU/CA/NZ/ZA),
-  Spanish, Galician, French, Italian, Romanian, Danish and Slovak. Supported
+  dictionaries through the standard UNO `SpellChecker` service for every
+  language except Galician and Danish (75 advertised locales). It shares the
+  same engine and loaded language packs as the grammar checker, handles
+  elisions/hyphenated words and LibreOffice's temporary spelling properties,
+  and lets the LibreOffice dispatcher apply personal/negative dictionaries and
+  IgnoreAll entries. Galician and Danish remain grammar-only because
+  liblanguage's public speller does not expose their internal Hunspell backend.
+- **Thirteen languages plus regional variants:** English (US/GB/AU/CA/NZ/ZA),
+  Spanish, Galician, French, Italian, Portuguese (PT/BR/AO/MZ), German
+  (DE/AT/CH), Catalan (and Valencian), Romanian, Danish, Slovak, Asturian and
+  Breton. Supported
   languages are discovered from the bundled packs (`data/<code>/`) and the
   build script probes the compiled liblanguage library so only loadable packs
-  are packaged. English regional locales select the corresponding liblanguage
-  variant code (`en-GB`, `en-AU`, `en-CA`, `en-NZ`, `en-ZA`; default `en`/US),
-  loading variant-specific rules and dictionaries. Adding a language with a
-  complete data pack and C loader does not require changing the extension.
+  are packaged. Regional locales select the corresponding liblanguage
+  variant code (for example `en-GB`, `pt-BR`, `de-CH` or `ca-ES-valencia`),
+  loading variant-specific rules and dictionaries.
   The French pack loads 6,984 grammar/style rules (including 1,673 main
   `style.xml` rules) and 17,872 examples; French spelling is skipped like the
   other languages (`include_spelling=False`).
@@ -88,7 +88,7 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO components `org.liblanguage.LibreOfficeProofreader` and `org.liblanguage.LibreOfficeSpellChecker` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.6.0) |
+| `extension/description.xml` | Extension metadata (v0.7.0) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
@@ -102,11 +102,11 @@ Python 3.14 / `libreoffice-pyuno`).
 ## Requirements
 
 - The [liblanguage](https://github.com/liblanguage/liblanguage) checkout
-  (pinned for CI/releases to tag `v0.2.2`) built in `../liblanguage`, with
+  (pinned for CI/releases to tag `v0.3.0`) built in `../liblanguage`, with
   `build/liblanguage.so`, `bindings/python/liblanguage.py` and `build/ll-data`.
 - Raw language data from
   [liblanguage-data](https://github.com/liblanguage/liblanguage-data) (pinned
-  tag `data-2026.12-lt68`), either fetched into `../liblanguage/data` with
+  tag `data-2026.12.1-lt68`), either fetched into `../liblanguage/data` with
   `python3 scripts/fetch_data.py` or checked out as `../liblanguage-data`.
   `tools/build_oxt.py` also accepts `--liblanguage DIR` and `--data-root DIR`.
   Note that liblanguage itself no longer commits raw data.
@@ -137,14 +137,14 @@ The test installs that `.oxt` into a
 temporary LibreOffice profile, starts a private headless `soffice` instance
 with a UNO socket, and verifies:
 
-- component metadata, 54 proofreader locales and 49 native spellchecker
+- component metadata, 80 proofreader locales and 75 native spellchecker
   locales, plus `hasLocale()`;
 - native spellchecker validity, failure types, suggestions, `en-US`/`en-GB`
   variants, elisions/hyphenated compounds, temporary properties
   (`IsSpellUpperCase`, `IsSpellWithDigits`, `MaxNumberOfSuggestions`),
   `XSetSpellAlternatives` and `LinguisticServiceManager` dispatcher
   integration;
-- direct proofreading in all eight languages plus the English GB variant,
+- direct proofreading in every language except Asturian, plus regional variants,
   including suggestions and colours, native rules, UTF-16 offsets with emoji,
   sentence boundaries, mixed-language sentences and
   `ignoreRule`/`resetIgnoreRules` (persisted across component instances);
@@ -154,18 +154,18 @@ with a UNO socket, and verifies:
   document with a page-number field;
 - service-manager discovery/configuration for all supported languages;
 - Writer `ProofreadingIterator.checkSentenceAtPosition()` per sentence and
-  `startProofreading()` in all supported languages and the GB variant.
+  `startProofreading()` in the same languages and variants.
 
 Expected final line: `ALL TESTS PASSED`.
 
 ## Releases and CI
 
 Pushing a `v*` tag whose name matches `<version>` in
-`extension/description.xml` (for example `v0.6.0`) runs
+`extension/description.xml` (for example `v0.7.0`) runs
 `.github/workflows/release.yml`. The workflow:
 
-1. checks out `liblanguage/liblanguage` at `v0.2.2` and
-   `liblanguage/liblanguage-data` at `data-2026.12-lt68` (both pinned in the
+1. checks out `liblanguage/liblanguage` at `v0.3.0` and
+   `liblanguage/liblanguage-data` at `data-2026.12.1-lt68` (both pinned in the
    workflow `env`);
 2. builds liblanguage in Release and packages the extension with
    `tools/build_oxt.py --liblanguage .liblanguage --data-root .data-repo/data`;
@@ -218,25 +218,22 @@ menu and the native grammar dialog.
   and the LRU cache stores parsed sentences; typing in one sentence re-checks
   that sentence when Writer calls it, while the rest can stay cached. See
   `docs/design.md` for the benchmark and options.
-- **Spelling integration:** the native `XSpellChecker` covers the six
-  Morfologik languages (Spanish, English variants, Italian, Slovak, Romanian
-  and French); Galician and Danish spelling still rely on LibreOffice's
+- **Spelling integration:** the native `XSpellChecker` covers every language
+  except Galician and Danish, whose spelling still relies on LibreOffice's
   built-in Hunspell because liblanguage's public speller API does not expose
-  their optional Hunspell backend. LibreOffice handles personal dictionaries,
-  IgnoreAll and negative user dictionaries through its dispatcher. Spell
-  validation is very fast (~0.003 ms per word in C); suggestion generation is
-  heavier for French (tens to ~155 ms per unknown word) and is cached by the
-  extension (512 entries). Using the spellchecker loads the same language pack
-  as grammar checking (see the memory notes above).
+  their optional Hunspell backend. German spelling needs the system's
+  `libhunspell`: without it the German checker accepts every word. LibreOffice
+  handles personal dictionaries, IgnoreAll and negative user dictionaries
+  through its dispatcher. Spell validation is very fast (~0.003 ms per word in
+  C); suggestion generation is heavier for French (tens to ~155 ms per unknown
+  word) and is cached by the extension (512 entries). Using the spellchecker
+  loads the same language pack as grammar checking (see the memory notes
+  above).
 - **Field/footnote markers:** LibreOffice only reports the start position of
   fields and footnotes, not their expanded length. Errors crossing a marker are
   skipped, but an error entirely inside expanded field text could still pass.
-- **Java rules:** generic native rules, English `EN_A_VS_AN` and
-  `EN_WORD_COHERENCY` come from liblanguage; many other LanguageTool Java
-  rules (word repetition, style, n-gram, remote/AI, some variants) are still
-  pending per `liblanguage/docs/08-java-rules.md`. The French pack currently
-  covers XML grammar/style rules and `FR_SPELLING_RULE`; the generic native
-  rules are not registered for French in liblanguage yet.
+- **Java rules:** liblanguage implements LanguageTool's Java rules natively,
+  except the n-gram and remote/AI rules (see `liblanguage/docs/08-java-rules.md`).
 - **License:** extension code is LGPL-2.1-or-later; `LICENSE`,
   `LICENSE-liblanguage.txt` and `THIRD_PARTY_NOTICES.md` are included in the
   `.oxt`. Bundled upstream data keeps its own licenses (LanguageTool /

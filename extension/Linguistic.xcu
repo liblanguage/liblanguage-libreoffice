@@ -7,7 +7,7 @@
         <node oor:name="GrammarCheckers">
             <node oor:name="org.liblanguage.LibreOfficeProofreader" oor:op="fuse">
                 <prop oor:name="Locales" oor:type="oor:string-list">
-                    <value>da da-DK da-GL en en-US en-GB en-AU en-CA en-NZ en-IE en-ZA en-IN en-SG es es-ES es-MX es-AR es-CO es-CL es-PE es-VE es-US es-UY es-PY es-EC es-BO es-CR es-CU es-DO es-GT es-HN es-NI es-PA es-PR es-SV fr fr-FR fr-BE fr-CA fr-CH fr-LU fr-MC gl gl-ES it it-IT it-CH it-SM it-VA ro ro-RO ro-MD sk sk-SK</value>
+                    <value>ast ast-ES br br-FR ca ca-ES ca-AD ca-FR ca-IT ca-ES-valencia da da-DK da-GL de de-DE de-AT de-CH de-LU de-LI de-BE en en-US en-GB en-AU en-CA en-NZ en-IE en-ZA en-IN en-SG es es-ES es-MX es-AR es-CO es-CL es-PE es-VE es-US es-UY es-PY es-EC es-BO es-CR es-CU es-DO es-GT es-HN es-NI es-PA es-PR es-SV fr fr-FR fr-BE fr-CA fr-CH fr-LU fr-MC gl gl-ES it it-IT it-CH it-SM it-VA pt pt-PT pt-BR pt-AO pt-MZ pt-CV pt-GW pt-ST pt-TL ro ro-RO ro-MD sk sk-SK</value>
                 </prop>
             </node>
         </node>
