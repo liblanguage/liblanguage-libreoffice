@@ -22,7 +22,8 @@ spelling/diacritics, blue for typography/punctuation, orange for grammar) and
 errors overlapping field/footnote markers passed in aProperties are skipped.
 The check uses liblanguage's CheckOptions(include_spelling=False,
 max_suggestions=10): Writer already spell-checks with Hunspell, so the
-synthetic spelling rule is neither run nor returned.
+synthetic spelling rule is neither run nor returned.  The user chooses the
+other rules in the options page (ll_rules.py, ll_rules_page.py).
 
 Environment:
     LIBLANGUAGE_LO_LOG=/path/to/file  append debug/exception logs to a file.
@@ -31,7 +32,6 @@ Environment:
 from __future__ import annotations
 
 import bisect
-import json
 import os
 import sys
 import threading
@@ -49,12 +49,15 @@ from com.sun.star.lang import (
     XServiceName,
 )
 from com.sun.star.linguistic2 import (
+    LinguServiceEvent,
     SpellFailure,
+    XLinguServiceEventBroadcaster,
     XProofreader,
     XSetSpellAlternatives,
     XSpellAlternatives,
     XSpellChecker,
 )
+from com.sun.star.linguistic2.LinguServiceEventFlags import PROOFREAD_AGAIN
 
 IMPL_NAME = "org.liblanguage.LibreOfficeProofreader"
 SERVICE_NAME = "com.sun.star.linguistic2.Proofreader"
@@ -76,6 +79,7 @@ except Exception:  # pragma: no cover - report at call time via _log
 
 import ll_languages
 import ll_options
+import ll_rules
 
 # Common region variants advertised to LibreOffice / Tools > Options >
 # Language Settings > Writing Aids.  The set of languages itself comes from
@@ -176,7 +180,9 @@ _loaded_languages = set()
 _spellers = {}
 _match_cache: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()
 _suggest_cache: "OrderedDict[tuple[str, str, int], tuple]" = OrderedDict()
-_check_options = None
+_check_options = {}      # engine code -> CheckOptions
+_settings = None         # ll_rules.Settings, see _find_settings()
+_listeners = []          # told when the documents have to be checked again
 
 
 def _log(message):
@@ -258,6 +264,7 @@ def _forget_engine():
         _spellers.clear()
         _match_cache.clear()
         _suggest_cache.clear()
+        _check_options.clear()
 
 
 def _configure(manager, code, installed):
@@ -407,65 +414,35 @@ def _state_file_path(ctx):
     return None
 
 
-def _load_ignored_state(path):
-    """Load {global, by-language} ignored rule sets from *path*."""
-    if not path or not os.path.isfile(path):
-        return set(), {}
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-        if not isinstance(data, dict):
-            return set(), {}
-        global_rules = {str(rule) for rule in data.get("global", []) if rule}
-        by_language = {}
-        languages = data.get("languages", {})
-        if isinstance(languages, dict):
-            for language, rules in languages.items():
-                if not isinstance(rules, list):
-                    continue
-                cleaned = {str(rule) for rule in rules if rule}
-                if cleaned:
-                    by_language[str(language).lower()] = cleaned
-        return global_rules, by_language
-    except Exception:
-        _log("failed to load ignored rules from %r:\n%s" % (
-            path, traceback.format_exc()))
-        return set(), {}
+def _find_settings(ctx):
+    """Return the choices of rules, shared by all the instances."""
+    global _settings
+    with _lock:
+        if _settings is None:
+            _settings = ll_rules.Settings(_state_file_path(ctx), _log)
+        return _settings
 
 
-def _save_ignored_state(path, global_rules, by_language):
-    if not path:
-        return
-    try:
-        directory = os.path.dirname(path)
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        payload = {
-            "version": 1,
-            "global": sorted(global_rules),
-            "languages": {
-                language: sorted(rules)
-                for language, rules in sorted(by_language.items())
-                if rules
-            },
-        }
-        temporary = path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        os.replace(temporary, path)
-    except Exception:
-        _log("failed to save ignored rules to %r:\n%s" % (
-            path, traceback.format_exc()))
+def _get_check_options(code):
+    """Engine options for *code*, with the rules that the user chose (locked).
+
+    The bundled speller is skipped because Writer checks the words."""
+    options = _check_options.get(code)
+    if options is None:
+        chosen = {} if _settings is None else _settings.check_options(
+            code.split("-", 1)[0], lambda: _get_engine(code).rules(code))
+        options = _check_options[code] = _ll.CheckOptions(
+            include_spelling=False, max_suggestions=MAX_SUGGESTIONS, **chosen)
+    return options
 
 
-def _get_check_options():
-    """Engine options: skip the bundled speller (Writer uses Hunspell) and cap suggestions."""
-    global _check_options
-    if _check_options is None:
-        _check_options = _ll.CheckOptions(
-            include_spelling=False, max_suggestions=MAX_SUGGESTIONS)
-    return _check_options
+def _check_again():
+    """Ask Writer to check the open documents again."""
+    for listener in list(_listeners):
+        try:
+            listener.processLinguServiceEvent(LinguServiceEvent(None, PROOFREAD_AGAIN))
+        except Exception:
+            _log("cannot ask to check again:\n" + traceback.format_exc())
 
 
 def _check_matches(code, sentence):
@@ -477,7 +454,7 @@ def _check_matches(code, sentence):
             _match_cache.move_to_end(key)
             return cached
         engine = _get_engine(code)
-        matches = tuple(engine.check_sentence(sentence, code, _get_check_options()))
+        matches = tuple(engine.check_sentence(sentence, code, _get_check_options(code)))
         _match_cache[key] = matches
         if len(_match_cache) > CACHE_SIZE:
             _match_cache.popitem(last=False)
@@ -590,7 +567,8 @@ def _build_errors(text, matches, ignored, protected_positions=(), base_u16=0):
     return tuple(errors)
 
 
-class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XServiceDisplayName):
+class LlProofreader(unohelper.Base, XProofreader, XLinguServiceEventBroadcaster,
+                    XServiceInfo, XServiceName, XServiceDisplayName):
     """UNO proofreader component backed by liblanguage."""
 
     def __init__(self, ctx, *args):
@@ -598,9 +576,7 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
         # XProofreader service; swallowing them prevents UNO stack corruption.
         self.ctx = ctx
         _find_user_packs(ctx)
-        self._state_path = _state_file_path(ctx)
-        self._ignored_global, self._ignored_by_language = _load_ignored_state(
-            self._state_path)
+        self._settings = _find_settings(ctx)
 
     # --- XServiceInfo -----------------------------------------------------
     def getImplementationName(self):
@@ -626,6 +602,21 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
 
     def getLocales(self):
         return _locales
+
+    # --- XLinguServiceEventBroadcaster ------------------------------------
+    def addLinguServiceEventListener(self, listener):
+        with _lock:
+            if listener is None or listener in _listeners:
+                return False
+            _listeners.append(listener)
+            return True
+
+    def removeLinguServiceEventListener(self, listener):
+        with _lock:
+            if listener not in _listeners:
+                return False
+            _listeners.remove(listener)
+            return True
 
     # --- XProofreader -----------------------------------------------------
     def isSpellChecker(self):
@@ -691,30 +682,17 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
         return result
 
     def ignoreRule(self, rule_identifier, locale):
-        rid = rule_identifier or ""
-        base_id = rid.split("[", 1)[0]
-        language = _locale_language(locale) if locale is not None else ""
         with _lock:
-            target = self._ignored_global if not language else \
-                self._ignored_by_language.setdefault(language, set())
-            target.add(rid)
-            target.add(base_id)
-            _save_ignored_state(
-                self._state_path, self._ignored_global, self._ignored_by_language)
+            self._settings.ignore(
+                rule_identifier or "", _locale_language(locale) if locale is not None else "")
 
     def resetIgnoreRules(self):
         with _lock:
-            self._ignored_global.clear()
-            self._ignored_by_language.clear()
-            _save_ignored_state(
-                self._state_path, self._ignored_global, self._ignored_by_language)
+            self._settings.reset_ignored()
 
     def _ignored_for(self, locale):
-        language = _locale_language(locale)
         with _lock:
-            ignored = set(self._ignored_global)
-            ignored.update(self._ignored_by_language.get(language, ()))
-            return ignored
+            return self._settings.ignored(_locale_language(locale))
 
 
 class SpellAlternatives(unohelper.Base, XSpellAlternatives, XSetSpellAlternatives):
@@ -967,16 +945,68 @@ class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, 
             return None
 
 
+class _Checker:
+    """What the options page needs to show the rules, see ll_rules_page.RulesView."""
+
+    def __init__(self, ctx):
+        self._ctx = ctx
+        self._rules = {}   # language -> {rule id: Rule}, of its variants
+
+    def languages(self):
+        codes = []
+        for language in _languages:
+            codes.append(language)
+            codes.extend(sorted(set(_LANGUAGE_VARIANTS.get(language, {}).values())))
+            codes.extend(sorted({code for base, code in _TAG_VARIANTS.values()
+                                 if base == language}))
+        return codes
+
+    def preferred(self):
+        """The language of new documents, or else the one of the menus."""
+        for path, name in (
+                ("/org.openoffice.Office.Linguistic/General", "DefaultLocale"),
+                ("/org.openoffice.Setup/L10N", "ooSetupSystemLocale"),
+                ("/org.openoffice.Setup/L10N", "ooLocale")):
+            try:
+                tag = ll_options._setting(self._ctx, path, name) or ""
+            except Exception:
+                continue
+            language, _, country = tag.partition("-")
+            code = _TAG_VARIANTS.get(tag.lower(), (None, None))[1] \
+                or _check_language_code(Locale(language, country, ""))
+            if code:
+                return code
+        return None
+
+    def rules(self, code):
+        language = code.split("-", 1)[0]
+        with _lock:
+            rules = _settings.rules(language, _get_engine(code).rules(code))
+            self._rules.setdefault(language, {}).update((rule.id, rule) for rule in rules)
+            return [(rule, _settings.is_used(language, rule)) for rule in rules]
+
+    def choose(self, language, choices):
+        rules = self._rules.get(language, {})
+        with _lock:
+            _settings.choose(language, [
+                (rules[rid], used) for rid, used in choices.items() if rid in rules])
+            _check_options.clear()
+            _match_cache.clear()
+        _check_again()
+
+
 class LlOptions(ll_options.LlOptionsHandler):
     """The options page, connected to the engine of this module."""
 
     def __init__(self, ctx, *args):
         super().__init__(ctx, *args)
         _find_user_packs(ctx)
+        _find_settings(ctx)
         if ll_options.LlOptionsHandler.manager is None:
             ll_options.LlOptionsHandler.manager = ll_options.Manager(
                 lambda: _store,
-                lambda code, installed: _language_changed(ctx, code, installed), _log,
+                lambda code, installed: _language_changed(ctx, code, installed),
+                _Checker(ctx), _log,
                 _engine_error)
 
 

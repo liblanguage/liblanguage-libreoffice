@@ -15,7 +15,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.8.1, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.9.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -85,10 +85,17 @@ Python 3.14 / `libreoffice-pyuno`).
   single-word spelling rule is **skipped entirely** and cannot duplicate
   spelling underlines; multi-token spelling rules in XML still run as grammar
   style rules.
+- **Choice of rules:** the *Rules* tab of the options page lists the rules of each
+  language, with a search and a filter by category, to disable them or to enable those that are off by
+  default. The choice is for all the variants of a language, and the open
+  documents are checked again when the dialog is accepted.
 - **Persistent ignored rules:** `ignoreRule()` and `resetIgnoreRules()` are
   supported and persisted per language/global in
-  `<user config>/liblanguage_ignored_rules.json`; the native *Ignore rule*
-  action survives Writer restarts.
+  `<user config>/liblanguage_ignored_rules.json`, like the choice of rules; the
+  native *Ignore rule* action survives Writer restarts. The *Rules* tab shows
+  the ignored rules as disabled and can enable them again. Checking a document
+  again (*Recheck Document*) forgets the ignored rules, but not the choices of
+  the tab.
 - **Lazy, shared engine and LRU cache:** one native engine is shared across
   component instances; language packs are loaded on first use and up to 200
   parsed paragraphs are cached.
@@ -106,8 +113,12 @@ Python 3.14 / `libreoffice-pyuno`).
 | `extension/META-INF/manifest.xml` | Extension manifest |
 | `extension/ll_languages.py` | Language packs: catalog, download, verification and removal (no UNO) |
 | `extension/ll_options.py`, `extension/dialogs/`, `extension/OptionsDialog.xcu` | Options page to install and remove languages |
+| `extension/ll_rules.py` | The rules that the user chose or ignored: file and check options (no UNO) |
+| `extension/ll_rules_page.py` | The *Rules* tab of the options page |
+| `extension/ll_layout.py` | Size and place of the controls of the options page |
+| `extension/images/` | Check boxes of the list of rules |
 | `extension/languages.json` | Size and SHA-256 of each published language pack (written by `tools/update_catalog.py`) |
-| `extension/description.xml` | Extension metadata (v0.8.1) |
+| `extension/description.xml` | Extension metadata (v0.9.0) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/description-*.txt` | Text shown by the extension manager |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
@@ -115,6 +126,9 @@ Python 3.14 / `libreoffice-pyuno`).
 | `tools/build_native.sh` | Builds the packaged library so that it works in other distributions (Docker) |
 | `tests/check_distributions.sh` | Checks a sentence with a built `.oxt` in Ubuntu 22.04, Debian 12 and Fedora 44 (Docker) |
 | `tests/test_languages.py` | Unit tests of the downloads, against a local server |
+| `tests/test_rules.py` | Unit tests of the choices of rules |
+| `tests/test_layout.py` | Unit tests of the places of the controls |
+| `tests/run_rules_test.py` | Headless end-to-end test of the *Rules* tab |
 | `tests/run_options_test.py` | Headless end-to-end test of the options page and the lite package |
 | `tests/run_uno_test.py` | Headless end-to-end test with an isolated LibreOffice profile |
 | `.github/workflows/ci.yml` | CI: builds pinned `liblanguage` + `liblanguage-data` and runs the UNO tests |
@@ -153,8 +167,11 @@ tools/build_native.sh ../liblanguage
 python3 tools/build_oxt.py
 python3 tools/build_oxt.py --lite
 python3 tests/test_languages.py
+python3 tests/test_rules.py
+python3 tests/test_layout.py
 python3 tests/run_uno_test.py
 python3 tests/run_options_test.py
+python3 tests/run_rules_test.py
 python3 tests/run_options_test.py --published   # downloads a language from GitHub
 tests/check_distributions.sh
 ```
@@ -195,7 +212,7 @@ Expected final line: `ALL TESTS PASSED`.
 ## Releases and CI
 
 Pushing a `v*` tag whose name matches `<version>` in
-`extension/description.xml` (for example `v0.8.1`) runs
+`extension/description.xml` (for example `v0.9.0`) runs
 `.github/workflows/release.yml`. The workflow:
 
 1. checks out `liblanguage/liblanguage` at `v0.3.0` and
@@ -245,9 +262,6 @@ menu and the native grammar dialog.
   `build-packs/liblanguage.so`. Windows/macOS need platform-specific native
   libraries and packaging; Flatpak/Snap require verifying the Python UNO
   provider and bundled native library.
-- **No options for rules yet:** ignored rules persist (`ignoreRule` state is saved),
-  but there is no dialog for enabling/disabling rules or categories, or for
-  rules with `default="off"` (liblanguage API supports it; UI pending).
 - **English/French performance:** English remains the heaviest language
   (5,627 rules in the default/US variant plus OpenNLP models), and French has
   the largest XML rule set (6,984 rules including 1,673 style rules), though

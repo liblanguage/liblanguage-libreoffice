@@ -63,8 +63,11 @@ jobs:
       - name: Test extension
         run: |
           python3 tests/test_languages.py
+          python3 tests/test_rules.py
+          python3 tests/test_layout.py
           python3 tests/run_uno_test.py
           python3 tests/run_options_test.py
+          python3 tests/run_rules_test.py
           python3 tests/run_options_test.py --published
           tests/check_distributions.sh
 

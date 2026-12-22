@@ -113,8 +113,17 @@ class Page:
     def call(self, method, event=None):
         check(self.handler.callHandlerMethod(self.window, event, method), method)
 
+    def control(self, name):
+        return self.window.getControl(name)
+
+    def open_tab(self, name):
+        self.call(name)
+        step = self.window.getModel().Step
+        check((step, self.model("languages_tab").State, self.model("rules_tab").State)
+              == {"languages_tab": (1, 1, 0), "rules_tab": (2, 0, 1)}[name], name)
+
     def model(self, name):
-        return self.window.getControl(name).getModel()
+        return self.control(name).getModel()
 
     def items(self):
         return list(self.model("list").StringItemList)
@@ -125,7 +134,7 @@ class Page:
         return found[0]
 
     def select(self, *names):
-        control = self.window.getControl("list")
+        control = self.control("list")
         control.selectItemsPos(tuple(range(len(self.items()))), False)
         control.selectItemsPos(
             tuple(self.items().index(self.item(name)) for name in names), True)
@@ -223,6 +232,10 @@ def test_local(lite, full, work):
               "initial list: %r" % page.items())
         check(page.enabled() == (False, False), "buttons without a selection")
         check(server.requests == [], "downloaded without being asked")
+        page.open_tab("rules_tab")
+        check(page.model("rules_status").Label.startswith("Install a language"),
+              "rules without languages")
+        page.open_tab("languages_tab")
         print("package without languages OK")
 
         page.select("Spanish", "Galician")
@@ -231,6 +244,10 @@ def test_local(lite, full, work):
         page.wait("Installed: Galician, Spanish.")
         check(server.requests == ["gl", "es"], "requests: %r" % server.requests)
         check("(installed)" in page.item("Spanish"), "list after installing")
+        page.open_tab("rules_tab")
+        check(page.model("language").StringItemList == ("Galician", "Spanish"),
+              "languages with rules after installing")
+        page.open_tab("languages_tab")
         check(page.enabled() == (False, True), "buttons with installed languages")
         check_spanish(ctx)
         check(configured(ctx, GALICIAN) == (1, 0), "gl-ES: %r" % (configured(ctx, GALICIAN),))

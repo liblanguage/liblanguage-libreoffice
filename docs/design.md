@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.3.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.8.1**.
+Extension **v0.9.0**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -248,7 +248,7 @@ for the whole paragraph, like LibreOffice's built-in LanguageTool checker):
 - `ignoreRule(rid, locale)` stores the id and its base id in a per-language set
   (or a global set when `locale.Language` is empty). Filtering happens while
   building errors. `resetIgnoreRules()` clears both sets. The sets are loaded
-  in the component constructor and saved atomically after each change to
+  once, shared by all the instances (`ll_rules.py`) and saved atomically after each change to
   `<PathSettings.UserConfig>/liblanguage_ignored_rules.json`
   (`{"version":1,"global":[...],"languages":{...}}`), so the native *Ignore
   rule* action survives Writer restarts; save/load failures are logged and do
@@ -545,6 +545,48 @@ A test that opens the dialog with a remote `.uno:OptionsTreeDialog` does not
 work: the dialog runs outside the main thread and the callbacks never arrive.
 `tests/run_options_test.py` opens the page with `ContainerWindowProvider`.
 
+### 3.3 Choice of rules
+
+The options page has two tabs, *Languages* and *Rules* (`ll_rules_page.py`).
+`ll_rules.py` keeps the choices, without UNO.
+
+- The tabs are two toggle buttons, and each control has the dialog step
+  (`dlg:page`) of its tab. The tab control of UNO dialogs (`dlg:multipage`) was
+  tried in LibreOffice 26.2: it painted one tab over the other, and
+  `activateTab()` called from another process crashed LibreOffice while it was
+  painting.
+- The language and the category are plain lists. Drop-down lists were tried: in
+  the options dialog of LibreOffice 26.2 with gtk3 they opened several hundred
+  pixels away from their control. It is not seen if the page is opened in a
+  window of its own.
+- The rules are read when the tab is opened, because loading a language takes a
+  moment.
+- LibreOffice gives the page all the space of the dialog and tells its size with
+  `windowResized`. `ll_layout.py` calculates the places of the controls.
+- UNO dialogs have no list with check boxes, so each line of the list has an
+  image of one (`images/`). The ballot box characters are not used because some
+  fonts show only the checked one as a colour emoji. The images are put with the
+  control not listening to its model: otherwise the list is rebuilt for each one,
+  2.5 seconds for 3000 rules instead of 0.1. The buttons and a double click change it. Without
+  a selection the buttons are for the whole list, but only when it is limited by
+  a category or a search.
+- An entry is a rule id, which can be a group. Spelling rules are not listed.
+  The variants of a language share the choices, but each one shows its rules.
+- The rules are not saved until LibreOffice sends `ok`; `back` (Reset) forgets
+  the changes. Installing and removing languages does not wait for it.
+- `liblanguage_ignored_rules.json` has two more members, `disabled` and
+  `enabled`, with the ids of each language. They are separate from the ignored
+  rules because LibreOffice calls `resetIgnoreRules()` when a document is
+  checked again.
+- Disabled rules go in `exclude_rules`, so that they cannot hide the match of
+  another rule in the same place. liblanguage cannot enable only one of the
+  rules that are off: if there is any, all are included (`include_disabled`,
+  `include_picky`) and the others are excluded by their full id. This added
+  between 0 and 4 ms to a sentence in seven languages.
+- After saving, the caches are cleared and the proofreader, which implements
+  `XLinguServiceEventBroadcaster`, sends `PROOFREAD_AGAIN`. LibreOffice's
+  proofreading iterator listens to it and has the open documents checked again.
+
 ## 4. Verification and benchmarks
 
 ### 4.1 Test coverage
@@ -676,13 +718,10 @@ Known limitations:
    language). LibreOffice handles personal/negative dictionaries and IgnoreAll
    through the dispatcher, but liblanguage's own add/ignore/prohibit mutations
    are not connected to LibreOffice dictionaries.
-2. **Options UI:** the page only manages languages. Ignored rules persist, but
-   there is no dialog for
-   enabling/disabling rules or categories, or for rules with `default="off"`
-   (excluded by default). A future options page could follow the
-   Lightproof/Grammalecte pattern (`OptionsDialog.xcs/.xcu` +
-   `XContainerWindowEventHandler`) or a per-user JSON file, mapping to
-   `CheckOptions(rules=...)` / `ignoreRule` using liblanguage introspection.
+2. **Options UI:** rules are chosen one by one, so a rule that a new version
+   adds to a category is used even if the user disabled the whole category.
+   Groups are one entry: the subrules that are off by default inside a group
+   that is on cannot be enabled.
 3. **Java rules:** generic native rules (`WHITESPACE_RULE`,
    `UPPERCASE_SENTENCE_START`, `DOUBLE_PUNCTUATION`, ...), English
    `EN_A_VS_AN` and `EN_WORD_COHERENCY` are implemented by liblanguage and

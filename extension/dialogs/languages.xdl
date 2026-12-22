@@ -1,18 +1,51 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE dlg:window PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "dialog.dtd">
-<dlg:window xmlns:dlg="http://openoffice.org/2000/dialog" xmlns:script="http://openoffice.org/2000/script" dlg:id="languages" dlg:left="0" dlg:top="0" dlg:width="260" dlg:height="185" dlg:closeable="true" dlg:moveable="true" dlg:withtitlebar="false">
+<dlg:window xmlns:dlg="http://openoffice.org/2000/dialog" xmlns:script="http://openoffice.org/2000/script" dlg:id="languages" dlg:page="1" dlg:left="0" dlg:top="0" dlg:width="260" dlg:height="185" dlg:closeable="true" dlg:moveable="true" dlg:withtitlebar="false">
  <dlg:bulletinboard>
-  <dlg:text dlg:id="intro" dlg:tab-index="0" dlg:left="6" dlg:top="6" dlg:width="248" dlg:height="28" dlg:value="Languages" dlg:multiline="true"/>
-  <dlg:menulist dlg:id="list" dlg:tab-index="1" dlg:left="6" dlg:top="38" dlg:width="184" dlg:height="112" dlg:multiselection="true">
+  <dlg:button dlg:id="languages_tab" dlg:tab-index="0" dlg:left="6" dlg:top="4" dlg:width="64" dlg:height="15" dlg:value="Languages" dlg:toggled="1">
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:languages_tab" script:language="UNO"/>
+  </dlg:button>
+  <dlg:button dlg:id="rules_tab" dlg:tab-index="1" dlg:left="72" dlg:top="4" dlg:width="64" dlg:height="15" dlg:value="Rules" dlg:toggled="1">
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:rules_tab" script:language="UNO"/>
+  </dlg:button>
+  <dlg:fixedline dlg:id="tabs_line" dlg:tab-index="19" dlg:left="6" dlg:top="20" dlg:width="248" dlg:height="3"/>
+  <dlg:text dlg:id="intro" dlg:page="1" dlg:tab-index="2" dlg:left="6" dlg:top="27" dlg:width="248" dlg:height="20" dlg:value="" dlg:multiline="true"/>
+  <dlg:menulist dlg:id="list" dlg:page="1" dlg:tab-index="3" dlg:left="6" dlg:top="51" dlg:width="248" dlg:height="86" dlg:multiselection="true">
    <script:event script:event-name="on-itemstatechange" script:macro-name="vnd.sun.star.UNO:select" script:language="UNO"/>
   </dlg:menulist>
-  <dlg:button dlg:id="install" dlg:tab-index="2" dlg:left="196" dlg:top="38" dlg:width="58" dlg:height="15" dlg:value="Install">
+  <dlg:button dlg:id="install" dlg:page="1" dlg:tab-index="4" dlg:left="6" dlg:top="141" dlg:width="64" dlg:height="15" dlg:value="Install">
    <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:install" script:language="UNO"/>
   </dlg:button>
-  <dlg:button dlg:id="remove" dlg:tab-index="3" dlg:left="196" dlg:top="57" dlg:width="58" dlg:height="15" dlg:value="Remove">
+  <dlg:button dlg:id="remove" dlg:page="1" dlg:tab-index="5" dlg:left="74" dlg:top="141" dlg:width="64" dlg:height="15" dlg:value="Remove">
    <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:remove" script:language="UNO"/>
   </dlg:button>
-  <dlg:progressmeter dlg:id="progress" dlg:tab-index="4" dlg:left="6" dlg:top="154" dlg:width="248" dlg:height="7"/>
-  <dlg:text dlg:id="status" dlg:tab-index="5" dlg:left="6" dlg:top="164" dlg:width="248" dlg:height="19" dlg:value="" dlg:multiline="true"/>
+  <dlg:progressmeter dlg:id="progress" dlg:page="1" dlg:tab-index="6" dlg:left="146" dlg:top="145" dlg:width="108" dlg:height="7"/>
+  <dlg:text dlg:id="status" dlg:page="1" dlg:tab-index="7" dlg:left="6" dlg:top="160" dlg:width="248" dlg:height="19" dlg:value="" dlg:multiline="true"/>
+  <dlg:text dlg:id="language_label" dlg:page="2" dlg:tab-index="8" dlg:left="6" dlg:top="27" dlg:width="78" dlg:height="9" dlg:value="Language:"/>
+  <dlg:menulist dlg:id="language" dlg:page="2" dlg:tab-index="9" dlg:left="6" dlg:top="37" dlg:width="78" dlg:height="42">
+   <script:event script:event-name="on-itemstatechange" script:macro-name="vnd.sun.star.UNO:language" script:language="UNO"/>
+  </dlg:menulist>
+  <dlg:text dlg:id="category_label" dlg:page="2" dlg:tab-index="10" dlg:left="6" dlg:top="83" dlg:width="78" dlg:height="9" dlg:value="Category:"/>
+  <dlg:menulist dlg:id="category" dlg:page="2" dlg:tab-index="11" dlg:left="6" dlg:top="93" dlg:width="78" dlg:height="63">
+   <script:event script:event-name="on-itemstatechange" script:macro-name="vnd.sun.star.UNO:filter" script:language="UNO"/>
+  </dlg:menulist>
+  <dlg:text dlg:id="search_label" dlg:page="2" dlg:tab-index="12" dlg:left="90" dlg:top="27" dlg:width="164" dlg:height="9" dlg:value="Search:"/>
+  <dlg:textfield dlg:id="search" dlg:page="2" dlg:tab-index="13" dlg:left="90" dlg:top="37" dlg:width="164" dlg:height="14">
+   <script:event script:event-name="on-textchange" script:macro-name="vnd.sun.star.UNO:filter" script:language="UNO"/>
+  </dlg:textfield>
+  <dlg:menulist dlg:id="rules" dlg:page="2" dlg:tab-index="14" dlg:left="90" dlg:top="55" dlg:width="164" dlg:height="82" dlg:multiselection="true">
+   <script:event script:event-name="on-itemstatechange" script:macro-name="vnd.sun.star.UNO:rule" script:language="UNO"/>
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:toggle" script:language="UNO"/>
+  </dlg:menulist>
+  <dlg:button dlg:id="enable" dlg:page="2" dlg:tab-index="15" dlg:left="90" dlg:top="141" dlg:width="52" dlg:height="15" dlg:value="Enable">
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:enable" script:language="UNO"/>
+  </dlg:button>
+  <dlg:button dlg:id="disable" dlg:page="2" dlg:tab-index="16" dlg:left="145" dlg:top="141" dlg:width="52" dlg:height="15" dlg:value="Disable">
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:disable" script:language="UNO"/>
+  </dlg:button>
+  <dlg:button dlg:id="default" dlg:page="2" dlg:tab-index="17" dlg:left="200" dlg:top="141" dlg:width="52" dlg:height="15" dlg:value="Default">
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:default" script:language="UNO"/>
+  </dlg:button>
+  <dlg:text dlg:id="rules_status" dlg:page="2" dlg:tab-index="18" dlg:left="6" dlg:top="160" dlg:width="248" dlg:height="19" dlg:value="" dlg:multiline="true"/>
  </dlg:bulletinboard>
 </dlg:window>

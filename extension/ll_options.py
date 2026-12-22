@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Options page to download and remove languages.
+"""Options page to download and remove languages and to choose the rules.
 
 Tools > Options > Language Settings > Offline Grammar Checker. The page is
 dialogs/languages.xdl and LibreOffice sends its events to LlOptionsHandler.
+It has two tabs; the one of the rules is in ll_rules_page.py.
 Downloads run in a thread that goes on if the dialog is closed; everything that
 touches LibreOffice runs in its main thread, through com.sun.star.awt.AsyncCallback.
 """
@@ -15,11 +16,14 @@ import traceback
 
 import unohelper
 
-from com.sun.star.awt import XCallback, XContainerWindowEventHandler
+from com.sun.star.awt import Size, XCallback, XContainerWindowEventHandler, XWindowListener
 from com.sun.star.beans import PropertyValue
 from com.sun.star.lang import XServiceInfo
+from com.sun.star.util.MeasureUnit import APPFONT
 
 import ll_languages
+import ll_layout
+import ll_rules_page
 
 IMPL_NAME_OPTIONS = "org.liblanguage.LibreOfficeOptions"
 
@@ -39,6 +43,7 @@ _NAMES = {
 }
 _TEXTS = {
     "en": {
+        "languages_tab": "Languages", "rules_tab": "Rules",
         "intro": "Select the languages to check. They are downloaded from "
                  "GitHub (liblanguage project), only when you press Install.",
         "install": "Install", "remove": "Remove", "cancel": "Cancel",
@@ -56,6 +61,7 @@ _TEXTS = {
         "decimal": ".",
     },
     "es": {
+        "languages_tab": "Idiomas", "rules_tab": "Reglas",
         "intro": "Elija los idiomas que quiere corregir. Se descargan de "
                  "GitHub (proyecto liblanguage), solo al pulsar Instalar.",
         "install": "Instalar", "remove": "Quitar", "cancel": "Cancelar",
@@ -126,10 +132,12 @@ class Manager:
 
     *store* is a function that returns the ll_languages.Store, *changed* is
     called in the main thread after a language was installed (code, True) or
-    removed (code, False), and *log* writes to the debug log.
+    removed (code, False), *checker* is for ll_rules_page.RulesView, and *log*
+    writes to the debug log.
     """
 
-    def __init__(self, store, changed, log, error=""):
+    def __init__(self, store, changed, checker, log, error=""):
+        self.checker = checker
         self.store = store
         self.changed = changed
         self.log = log
@@ -226,6 +234,31 @@ class Manager:
         self.refresh()
 
 
+class _Resizer(unohelper.Base, XWindowListener):
+    """Tells the page its new size."""
+
+    def __init__(self, function):
+        self._function = function
+
+    def windowResized(self, event):
+        self._function(event.Width, event.Height)
+
+    def windowMoved(self, event):
+        pass
+
+    def windowShown(self, event):
+        pass
+
+    def windowHidden(self, event):
+        pass
+
+    def disposing(self, source):
+        pass
+
+
+_TABS = ("languages_tab", "rules_tab")
+
+
 class _View:
     """The controls of one open options page."""
 
@@ -236,11 +269,40 @@ class _View:
         self.names = _NAMES[language]
         self.codes = ()
         self.items = ()
+        self.updating = False  # the page is changing its own controls
+        for name in _TABS:
+            self.model(name).Label = self.texts[name]
+        self.rules = ll_rules_page.RulesView(
+            manager.checker, self.control, language, self.name, manager.log)
+        self.open_tab("languages_tab")
         self.model("intro").Label = self.texts["intro"]
         self.model("remove").Label = self.texts["remove"]
+        self.places = {}
+        window.addWindowListener(_Resizer(self.resize))
+        size = window.getPosSize()
+        self.resize(size.Width, size.Height)
+
+    def resize(self, width, height):
+        """Use all the space of the dialog. LibreOffice sends 0 x 0 at first."""
+        if width <= 0 or height <= 0:
+            return
+        try:
+            unit = self.window.convertSizeToPixel(Size(1000, 1000), APPFONT)
+            places = ll_layout.layout(width * 1000 // unit.Width, height * 1000 // unit.Height)
+            for name, place in places.items():
+                if self.places.get(name) != place:
+                    self.model(name).setPropertyValues(
+                        ("Height", "PositionX", "PositionY", "Width"),
+                        (place[3], place[0], place[1], place[2]))
+            self.places = places
+        except Exception:
+            self.manager.log("options page, size:\n" + traceback.format_exc())
+
+    def control(self, name):
+        return self.window.getControl(name)
 
     def model(self, name):
-        return self.window.getControl(name).getModel()
+        return self.control(name).getModel()
 
     def name(self, code):
         return self.names.get(code, code)
@@ -250,7 +312,7 @@ class _View:
 
     def selected(self, states):
         store = self.manager.store()
-        return [self.codes[i] for i in self.window.getControl("list").getSelectedItemsPos()
+        return [self.codes[i] for i in self.control("list").getSelectedItemsPos()
                 if i < len(self.codes) and store.state(self.codes[i]) in states]
 
     def to_install(self):
@@ -258,6 +320,37 @@ class _View:
 
     def to_remove(self):
         return self.selected((ll_languages.INSTALLED, ll_languages.OUTDATED))
+
+    def tab(self):
+        return _TABS[self.window.getModel().Step - 1]
+
+    def open_tab(self, name):
+        """The tabs are two buttons and the controls have the step of their tab.
+
+        The tab control of the UNO dialogs is not used: in LibreOffice 26.2 it
+        paints a tab over the other.
+        """
+        self.window.getModel().Step = _TABS.index(name) + 1
+        for tab in _TABS:
+            self.model(tab).State = int(tab == name)
+        if name == "rules_tab":
+            # Reading the rules of a language takes a moment: only if they are seen.
+            self.handle("show")
+
+    def handle(self, method):
+        """An event of the controls of the rules."""
+        if self.updating:
+            return
+        self.updating = True
+        try:
+            if method == "show":
+                self.rules.show()
+            else:
+                self.rules.handle(method)
+        except Exception:
+            self.manager.log("rules, %s:\n%s" % (method, traceback.format_exc()))
+        finally:
+            self.updating = False
 
     def show(self):
         manager = self.manager
@@ -272,18 +365,18 @@ class _View:
             items.append(text)
         items = tuple(items)
         if items != self.items:
-            selection = self.window.getControl("list").getSelectedItemsPos()
+            selection = self.control("list").getSelectedItemsPos()
             self.model("list").StringItemList = items
             self.codes, self.items = codes, items
             if selection:
-                self.window.getControl("list").selectItemsPos(selection, True)
+                self.control("list").selectItemsPos(selection, True)
 
         busy = manager.busy()
         install = self.model("install")
         install.Label = self.texts["cancel" if busy else "install"]
         install.Enabled = busy or bool(self.to_install())
         self.model("remove").Enabled = not busy and bool(self.to_remove())
-        self.window.getControl("progress").setVisible(busy)
+        self.control("progress").setVisible(busy and self.tab() == "languages_tab")
         status = ""
         if busy:
             size = catalog[manager.current]["size"]
@@ -321,7 +414,8 @@ class LlOptionsHandler(unohelper.Base, XContainerWindowEventHandler, XServiceInf
 
     # --- XContainerWindowEventHandler -------------------------------------
     def getSupportedMethodNames(self):
-        return ("external_event", "select", "install", "remove")
+        return ("external_event", "select", "install", "remove", "language",
+                "filter", "rule", "toggle", "enable", "disable", "default") + _TABS
 
     def callHandlerMethod(self, window, event, method):
         if method not in self.getSupportedMethodNames():
@@ -332,8 +426,11 @@ class LlOptionsHandler(unohelper.Base, XContainerWindowEventHandler, XServiceInf
                 if event == "initialize":
                     if not manager.busy():
                         manager.message = None
+                    manager.view = None   # filling the controls sends events
                     manager.view = _View(manager, window, _ui_language(self.ctx))
                     manager.refresh()
+                elif event in ("ok", "back") and manager.view is not None:
+                    manager.view.handle(event)
             elif manager.view is None:
                 pass
             elif method == "select":
@@ -345,6 +442,11 @@ class LlOptionsHandler(unohelper.Base, XContainerWindowEventHandler, XServiceInf
                     manager.install(self.ctx, manager.view.to_install())
             elif method == "remove":
                 manager.remove(manager.view.to_remove())
+            elif method in _TABS:
+                manager.view.open_tab(method)
+                manager.refresh()
+            else:
+                manager.view.handle(method)
         except Exception:
             manager.log("options page, %s:\n%s" % (method, traceback.format_exc()))
         return True
