@@ -806,6 +806,68 @@ def test_writer(ctx):
         field_positions, len(errors)))
 
 
+def install_extension(oxt, profile):
+    subprocess.run(["unopkg", "-env:UserInstallation=file://" + str(profile), "add",
+                    "--log-file", str(profile / "unopkg.log"), str(oxt)], check=True)
+
+
+class office:
+    """Run a private headless LibreOffice; "with" gives its component context.
+
+    A class because contextlib cannot handle UNO exceptions.
+    """
+
+    def __init__(self, profile):
+        self.soffice_log = profile / "soffice.log"
+        self.ext_log = profile / "extension.log"
+        self.profile = profile
+        self.ctx = None
+        self.proc = None
+
+    def __enter__(self):
+        port = free_port()
+        env = os.environ.copy()
+        env.setdefault("LIBLANGUAGE_LO_LOG", str(self.ext_log))
+        with open(self.soffice_log, "wb") as log:
+            self.proc = subprocess.Popen([
+                "soffice", "--headless", "--invisible", "--nologo", "--nodefault",
+                "--norestore", "--nofirststartwizard",
+                "-env:UserInstallation=file://" + str(self.profile),
+                "--accept=socket,host=127.0.0.1,port=%d;urp;" % port,
+            ], stdout=log, stderr=subprocess.STDOUT, env=env)
+        try:
+            self.ctx = connect(port)
+        except Exception:
+            self.stop(failed=True)
+            raise
+        return self.ctx
+
+    def __exit__(self, kind, value, traceback):
+        self.stop(failed=kind is not None)
+        return False
+
+    def stop(self, failed):
+        if failed:
+            for title, path in (("soffice", self.soffice_log), ("extension", self.ext_log)):
+                if path.exists():
+                    print("--- %s log ---" % title, file=sys.stderr)
+                    print(path.read_text(errors="replace")[-4000:], file=sys.stderr)
+        try:
+            if self.ctx is not None:
+                self.ctx.ServiceManager.createInstanceWithContext(
+                    "com.sun.star.frame.Desktop", self.ctx).terminate()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=5)
+        except Exception:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except Exception:
+                self.proc.kill()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oxt", type=Path, default=DEFAULT_OXT)
@@ -817,58 +879,16 @@ def main(argv=None):
         return 2
 
     profile = Path(tempfile.mkdtemp(prefix="lllo-profile-"))
-    profile_url = "file://" + str(profile)
-    soffice_log = profile / "soffice.log"
-    unopkg_log = profile / "unopkg.log"
-    proc = None
-    desktop = None
     try:
-        cmd = ["unopkg", "-env:UserInstallation=" + profile_url, "add",
-               "--log-file", str(unopkg_log), str(oxt)]
-        subprocess.run(cmd, check=True)
-        port = free_port()
-        env = os.environ.copy()
-        env.setdefault("LIBLANGUAGE_LO_LOG", str(profile / "extension.log"))
-        with open(soffice_log, "wb") as log:
-            proc = subprocess.Popen([
-                "soffice", "--headless", "--invisible", "--nologo", "--nodefault",
-                "--norestore", "--nofirststartwizard",
-                "-env:UserInstallation=" + profile_url,
-                "--accept=socket,host=127.0.0.1,port=%d;urp;" % port,
-            ], stdout=log, stderr=subprocess.STDOUT, env=env)
-        ctx = connect(port)
-        test_component(ctx)
-        test_service_manager(ctx)
-        test_spellchecker(ctx)
-        test_writer(ctx)
-        desktop = ctx.ServiceManager.createInstanceWithContext(
-            "com.sun.star.frame.Desktop", ctx)
+        install_extension(oxt, profile)
+        with office(profile) as ctx:
+            test_component(ctx)
+            test_service_manager(ctx)
+            test_spellchecker(ctx)
+            test_writer(ctx)
         print("ALL TESTS PASSED")
         return 0
-    except Exception:
-        print("--- soffice log ---", file=sys.stderr)
-        if soffice_log.exists():
-            print(soffice_log.read_text(errors="replace")[-4000:], file=sys.stderr)
-        ext_log = profile / "extension.log"
-        if ext_log.exists():
-            print("--- extension log ---", file=sys.stderr)
-            print(ext_log.read_text(errors="replace")[-4000:], file=sys.stderr)
-        raise
     finally:
-        try:
-            if proc is not None and desktop is not None:
-                desktop.terminate()
-        except Exception:
-            pass
-        if proc is not None:
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except Exception:
-                    proc.kill()
         if not args.keep_profile:
             shutil.rmtree(profile, ignore_errors=True)
         else:

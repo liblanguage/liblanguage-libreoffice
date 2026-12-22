@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.3.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.7.0**.
+Extension **v0.8.0**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -97,14 +97,14 @@ Consequences:
 
 ### 1.4 Locales and language discovery
 
-`ll_proofreader.py` discovers supported languages at import time by scanning
-`data/<code>/` in the bundled extension directory for a `language.llpack`
-bundle (or raw `grammar.xml` when the build fell back to raw data). The build
+`ll_proofreader.py` offers the languages with a pack: a `language.llpack` bundle
+(or raw `grammar.xml` when the build fell back to raw data) in `data/<code>/` of
+the extension, or a downloaded one in the profile (see 3.2). The build
 script only packages packs that the compiled native library can actually load
 (`ll_engine_load_language` probe), so a work-in-progress data directory in the
 liblanguage tree is never advertised.
 
-`getLocales()` currently advertises **80 locales**:
+With every language, `getLocales()` advertises **80 locales**:
 
 - plain `es`, `gl`, `fr`, `it`, `da`, `sk`, `en`, `ro`, `ast`, `br`, `pt`, `de`,
   `ca`;
@@ -508,6 +508,41 @@ in *Tools > Options > Language Settings > Writing Aids*.
   the stored bundles plus the native library. `description.xml` declares
   `LibreOffice 7.0+` as minimum; only 26.2 has been tested.
 
+### 3.2 Downloaded languages
+
+`build_oxt.py --lite` makes a package without `data/`. The languages are
+installed from an options page, in either package:
+
+- **Catalog:** `extension/languages.json` has the liblanguage release and the
+  size and SHA-256 of each pack. It is committed, not computed in the build, so
+  that the extension only accepts the files that were published. The build
+  and the tests check that it matches the pinned liblanguage version.
+- **Download** (`ll_languages.py`): HTTPS only, also after redirections, with the
+  certificates of the system and the proxy of LibreOffice. The file is written
+  as `language.llpack.part` and takes its place with a rename after the size and
+  the SHA-256 were checked.
+- **Location:** `$(user)/liblanguage/<code>/language.llpack`. A pack included in
+  the extension is always preferred. After an update of the extension with
+  another catalog, the old pack is still used, and the page shows *update
+  available*. If it can no longer be loaded, the language is not offered any
+  more (`_broken`), so that LibreOffice uses another checker instead of
+  accepting every word.
+- **Options page** (`ll_options.py`): `OptionsDialog.xcu` adds
+  `dialogs/languages.xdl` to the *Language Settings* node, and the events go to
+  the service `org.liblanguage.LibreOfficeOptions`. The download runs in a
+  thread and continues if the dialog is closed; the controls are only touched
+  from the main thread, through `com.sun.star.awt.AsyncCallback`.
+- **Without restarting:** `LngSvcMgr` asks the checkers for their locales only at
+  startup, and only saves the choice of a checker for the locales that it
+  knows. `_language_changed()` calls its `modified()`, which is what the
+  extension manager calls when an extension is installed, and then selects the
+  extension for the new locales with `setConfiguredServices()`, after the
+  checkers that were already there.
+
+A test that opens the dialog with a remote `.uno:OptionsTreeDialog` does not
+work: the dialog runs outside the main thread and the callbacks never arrive.
+`tests/run_options_test.py` opens the page with `ContainerWindowProvider`.
+
 ## 4. Verification and benchmarks
 
 ### 4.1 Test coverage
@@ -639,7 +674,8 @@ Known limitations:
    language). LibreOffice handles personal/negative dictionaries and IgnoreAll
    through the dispatcher, but liblanguage's own add/ignore/prohibit mutations
    are not connected to LibreOffice dictionaries.
-2. **Options UI:** ignored rules now persist, but there is no dialog for
+2. **Options UI:** the page only manages languages. Ignored rules persist, but
+   there is no dialog for
    enabling/disabling rules or categories, or for rules with `default="off"`
    (excluded by default). A future options page could follow the
    Lightproof/Grammalecte pattern (`OptionsDialog.xcs/.xcu` +
@@ -665,7 +701,7 @@ Known limitations:
    tag-driven release workflow (`.github/workflows/ci.yml` and `release.yml`,
    pinned to `liblanguage/liblanguage@v0.3.0` and
    `liblanguage/liblanguage-data@data-2026.12.1-lt68`) build and test the
-   extension and publish `.oxt` + SHA-256 assets on `v*` tags. The extension
+   extension and publish both `.oxt` packages + SHA-256 assets on `v*` tags. The extension
    code is LGPL-2.1-or-later (`LICENSE` and `THIRD_PARTY_NOTICES.md` are
    included in the repository and `.oxt`); upstream data licenses
    (LGPL-2.1-or-later, CC-BY-SA-4.0, MPL-2.0, Apache-2.0) are preserved in each
@@ -681,8 +717,7 @@ Suggested next steps:
 1. Add persistent options/rule filtering. liblanguage 0.2.0 already provides
    language/rule/category introspection and include/exclude rule and category
    options, so an options UI can be built on top without further C API work.
-2. Add platform builds (Windows/macOS); optionally split the single-file
-   `.llpack` language bundles into separate downloadable packages.
+2. Add platform builds (Windows/macOS).
 3. Evaluate a native C++ UNO component if Python/UNO provider requirements or
    performance become blockers.
 4. Manual GUI smoke test and profile inside Writer; optionally use

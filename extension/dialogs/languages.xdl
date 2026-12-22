@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dlg:window PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "dialog.dtd">
+<dlg:window xmlns:dlg="http://openoffice.org/2000/dialog" xmlns:script="http://openoffice.org/2000/script" dlg:id="languages" dlg:left="0" dlg:top="0" dlg:width="260" dlg:height="185" dlg:closeable="true" dlg:moveable="true" dlg:withtitlebar="false">
+ <dlg:bulletinboard>
+  <dlg:text dlg:id="intro" dlg:tab-index="0" dlg:left="6" dlg:top="6" dlg:width="248" dlg:height="28" dlg:value="Languages" dlg:multiline="true"/>
+  <dlg:menulist dlg:id="list" dlg:tab-index="1" dlg:left="6" dlg:top="38" dlg:width="184" dlg:height="112" dlg:multiselection="true">
+   <script:event script:event-name="on-itemstatechange" script:macro-name="vnd.sun.star.UNO:select" script:language="UNO"/>
+  </dlg:menulist>
+  <dlg:button dlg:id="install" dlg:tab-index="2" dlg:left="196" dlg:top="38" dlg:width="58" dlg:height="15" dlg:value="Install">
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:install" script:language="UNO"/>
+  </dlg:button>
+  <dlg:button dlg:id="remove" dlg:tab-index="3" dlg:left="196" dlg:top="57" dlg:width="58" dlg:height="15" dlg:value="Remove">
+   <script:event script:event-name="on-performaction" script:macro-name="vnd.sun.star.UNO:remove" script:language="UNO"/>
+  </dlg:button>
+  <dlg:progressmeter dlg:id="progress" dlg:tab-index="4" dlg:left="6" dlg:top="154" dlg:width="248" dlg:height="7"/>
+  <dlg:text dlg:id="status" dlg:tab-index="5" dlg:left="6" dlg:top="164" dlg:width="248" dlg:height="19" dlg:value="" dlg:multiline="true"/>
+ </dlg:bulletinboard>
+</dlg:window>

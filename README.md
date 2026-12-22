@@ -8,7 +8,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.7.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.8.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -26,8 +26,8 @@ Python 3.14 / `libreoffice-pyuno`).
 - **Thirteen languages plus regional variants:** English (US/GB/AU/CA/NZ/ZA),
   Spanish, Galician, French, Italian, Portuguese (PT/BR/AO/MZ), German
   (DE/AT/CH), Catalan (and Valencian), Romanian, Danish, Slovak, Asturian and
-  Breton. Supported
-  languages are discovered from the bundled packs (`data/<code>/`) and the
+  Breton. The languages offered are those with a pack, included in the
+  extension (`data/<code>/`) or downloaded by the user. The
   build script probes the compiled liblanguage library so only loadable packs
   are packaged. Regional locales select the corresponding liblanguage
   variant code (for example `en-GB`, `pt-BR`, `de-CH` or `ca-ES-valencia`),
@@ -41,6 +41,16 @@ Python 3.14 / `libreoffice-pyuno`).
   Java-style native rules, so generic punctuation/whitespace/casing rules
   (`WHITESPACE_RULE`, `UPPERCASE_SENTENCE_START`, `DOUBLE_PUNCTUATION`, ...)
   and English `EN_A_VS_AN`/`EN_WORD_COHERENCY` are reported automatically.
+- **Two packages:** the complete one (79 MB) includes every language and needs
+  no connection; the lite one (1.2 MB) includes none. *Tools > Options >
+  Language Settings > liblanguage* installs and removes languages one by one,
+  and they work without restarting LibreOffice.
+- **Downloads only on request:** languages come over HTTPS from the liblanguage
+  release on GitHub that the extension was made for, and only when the user
+  presses *Install*. Each file must have the SHA-256 written in the extension
+  (`languages.json`); otherwise it is discarded and the previous one stays. The
+  packs are in the LibreOffice profile (`user/liblanguage/`), so updating the
+  extension keeps them. The page is in English and Spanish.
 - **Single-file language bundles:** each language is packaged with
   `ll-data bundle` as a `language.llpack` bundle (compiled grammar and
   disambiguation packs, dictionaries, OpenNLP models, SRX, wordlists,
@@ -88,13 +98,19 @@ Python 3.14 / `libreoffice-pyuno`).
 |---|---|
 | `extension/ll_proofreader.py` | Python UNO components `org.liblanguage.LibreOfficeProofreader` and `org.liblanguage.LibreOfficeSpellChecker` |
 | `extension/META-INF/manifest.xml` | Extension manifest |
-| `extension/description.xml` | Extension metadata (v0.7.0) |
+| `extension/ll_languages.py` | Language packs: catalog, download, verification and removal (no UNO) |
+| `extension/ll_options.py`, `extension/dialogs/`, `extension/OptionsDialog.xcu` | Options page to install and remove languages |
+| `extension/languages.json` | Size and SHA-256 of each published language pack (written by `tools/update_catalog.py`) |
+| `extension/description.xml` | Extension metadata (v0.8.0) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/package-description.txt` | Package description |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
+| `tools/update_catalog.py` | Updates `languages.json` from a liblanguage release |
+| `tests/test_languages.py` | Unit tests of the downloads, against a local server |
+| `tests/run_options_test.py` | Headless end-to-end test of the options page and the lite package |
 | `tests/run_uno_test.py` | Headless end-to-end test with an isolated LibreOffice profile |
 | `.github/workflows/ci.yml` | CI: builds pinned `liblanguage` + `liblanguage-data` and runs the UNO tests |
-| `.github/workflows/release.yml` | Tag-driven release (`v*`): builds, tests and publishes the `.oxt` + SHA-256 asset |
+| `.github/workflows/release.yml` | Tag-driven release (`v*`): builds, tests and publishes both `.oxt` packages + SHA-256 assets |
 | `docs/design.md` | Design notes, LibreOffice integration details, benchmarks and roadmap |
 | `LICENSE` | Extension source license (LGPL-2.1-or-later) |
 | `THIRD_PARTY_NOTICES.md` | Upstream component/data licenses and notices |
@@ -122,7 +138,11 @@ Python 3.14 / `libreoffice-pyuno`).
 ```console
 cd ~/Proyectos/liblanguage/liblanguage-libreoffice
 python3 tools/build_oxt.py
+python3 tools/build_oxt.py --lite
+python3 tests/test_languages.py
 python3 tests/run_uno_test.py
+python3 tests/run_options_test.py
+python3 tests/run_options_test.py --published   # downloads a language from GitHub
 ```
 
 `tools/build_oxt.py` stages the extension, copies the Python binding and the
@@ -161,28 +181,38 @@ Expected final line: `ALL TESTS PASSED`.
 ## Releases and CI
 
 Pushing a `v*` tag whose name matches `<version>` in
-`extension/description.xml` (for example `v0.7.0`) runs
+`extension/description.xml` (for example `v0.8.0`) runs
 `.github/workflows/release.yml`. The workflow:
 
 1. checks out `liblanguage/liblanguage` at `v0.3.0` and
    `liblanguage/liblanguage-data` at `data-2026.12.1-lt68` (both pinned in the
    workflow `env`);
-2. builds liblanguage in Release and packages the extension with
-   `tools/build_oxt.py --liblanguage .liblanguage --data-root .data-repo/data`;
-3. runs the headless UNO test suite;
-4. publishes the GitHub Release with `liblanguage-libreoffice.oxt` and
-   `liblanguage-libreoffice.oxt.sha256`.
+2. builds liblanguage in Release and packages the complete and the lite
+   extension with `tools/build_oxt.py`;
+3. runs the tests, including a download from GitHub;
+4. publishes the GitHub Release with `liblanguage-libreoffice.oxt`,
+   `liblanguage-libreoffice-lite.oxt` and their `.sha256` files.
 
 `ci.yml` runs the same build and tests for pushes to `main` and pull requests.
 Update the pinned repository refs in both workflows when upgrading
-liblanguage or the data snapshot.
+liblanguage or the data snapshot, and run `python3 tools/update_catalog.py
+<liblanguage tag>`: the release must be published first, because the catalog has
+the SHA-256 of its files. Never replace the files of a published release.
 
 ## Install in LibreOffice
 
 Close LibreOffice first, or use *Tools > Extension Manager > Add* from the
-GUI. Download `liblanguage-libreoffice.oxt` from
-[Releases](https://github.com/liblanguage/liblanguage-libreoffice/releases),
-or install a local build:
+GUI. Download one of the two packages from
+[Releases](https://github.com/liblanguage/liblanguage-libreoffice/releases):
+
+- `liblanguage-libreoffice-lite.oxt`: then choose the languages in *Tools >
+  Options > Language Settings > liblanguage*.
+- `liblanguage-libreoffice.oxt`: every language, for computers without a
+  connection.
+
+They are the same extension: installing one replaces the other, and the
+downloaded languages stay. Uninstalling it does not delete them; remove them
+before in the options page. Or install a local build:
 
 ```console
 unopkg add dist/liblanguage-libreoffice.oxt
@@ -201,7 +231,7 @@ menu and the native grammar dialog.
   `build/liblanguage.so`. Windows/macOS need platform-specific native
   libraries and packaging; Flatpak/Snap require verifying the Python UNO
   provider and bundled native library.
-- **No options UI yet:** ignored rules persist (`ignoreRule` state is saved),
+- **No options for rules yet:** ignored rules persist (`ignoreRule` state is saved),
   but there is no dialog for enabling/disabling rules or categories, or for
   rules with `default="off"` (liblanguage API supports it; UI pending).
 - **English/French performance:** English remains the heaviest language

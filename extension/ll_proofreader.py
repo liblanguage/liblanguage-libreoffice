@@ -12,12 +12,12 @@ remain grammar-only
 because liblanguage's public speller API does not expose their Hunspell
 backend.
 
-Supported languages are discovered from the bundled language packs under
-data/<code>/ (language.llpack bundles produced with ll-data, or raw
-grammar.xml data; the build script only packages packs whose C loader is
-compiled into liblanguage: English, Portuguese, German and Catalan with their
+Supported languages are those with a language pack, either inside the extension
+under data/<code>/ (language.llpack bundles produced with ll-data, or raw
+grammar.xml data) or downloaded into the user's profile from the options page
+(ll_languages.py, ll_options.py).  There are packs for English, Portuguese, German and Catalan with their
 regional variants, Spanish, Galician, French, Italian, Romanian, Danish, Slovak,
-Asturian and Breton).  Errors are coloured via the
+Asturian and Breton.  Errors are coloured via the
 LineColor property (red for
 spelling/diacritics, blue for typography/punctuation, orange for grammar) and
 errors overlapping field/footnote markers passed in aProperties are skipped.
@@ -42,7 +42,13 @@ from collections import OrderedDict
 import uno
 import unohelper
 
-from com.sun.star.lang import Locale, XServiceDisplayName, XServiceInfo, XServiceName
+from com.sun.star.lang import (
+    EventObject,
+    Locale,
+    XServiceDisplayName,
+    XServiceInfo,
+    XServiceName,
+)
 from com.sun.star.linguistic2 import (
     SpellFailure,
     XProofreader,
@@ -69,10 +75,13 @@ try:
 except Exception:  # pragma: no cover - report at call time via _log
     _ll = None
 
+import ll_languages
+import ll_options
+
 # Common region variants advertised to LibreOffice / Tools > Options >
 # Language Settings > Writing Aids.  The set of languages itself comes from
-# the bundled data packs (data/<code>/grammar.xml), so shipping a new pack in
-# the .oxt is enough to support it; hasLocale() accepts any country/region.
+# the installed packs (see _refresh_languages); hasLocale() accepts any
+# country/region.
 _LANGUAGE_REGIONS = {
     "es": (
         "ES", "MX", "AR", "CO", "CL", "PE", "VE", "US", "UY", "PY", "EC",
@@ -130,34 +139,6 @@ _TAG_VARIANTS = {
 _TAG_LOCALES = {"ca": (Locale("qlt", "ES", "ca-ES-valencia"),)}
 
 
-def _discover_language_codes():
-    try:
-        names = sorted(os.listdir(DATA_ROOT))
-    except OSError:
-        names = []
-    codes = [
-        name for name in names
-        if name.isalpha() and name.islower()
-        and (
-            os.path.isfile(os.path.join(DATA_ROOT, name, "grammar.xml"))
-            or os.path.isfile(os.path.join(DATA_ROOT, name, "language.llpack"))
-        )
-    ]
-    return tuple(codes) if codes else ("es", "gl")
-
-
-SUPPORTED_LANGUAGES = _discover_language_codes()
-_LANG_CODES = {code: code for code in SUPPORTED_LANGUAGES}
-_LOCALES = tuple(
-    [Locale(code, "", "") for code in SUPPORTED_LANGUAGES]
-    + [
-        Locale(code, region, "")
-        for code in SUPPORTED_LANGUAGES
-        for region in _LANGUAGE_REGIONS.get(code, ())
-    ]
-    + [locale for code in SUPPORTED_LANGUAGES for locale in _TAG_LOCALES.get(code, ())]
-)
-
 # Languages whose liblanguage public speller handle is available. Galician and
 # Danish use the internal optional Hunspell backend and have no public speller.
 _SPELLER_LANGUAGE_CODES = frozenset({
@@ -184,6 +165,12 @@ _TYPOGRAPHY_CATEGORIES = frozenset({
 })
 
 _lock = threading.RLock()
+_store = ll_languages.Store(
+    DATA_ROOT, None, ll_languages.load_catalog(os.path.join(HERE, "languages.json")))
+_languages = ()          # languages with data, see _refresh_languages()
+_locales = ()
+_spell_locales = ()
+_broken = set()          # languages whose data could not be loaded
 _engine = None
 _loaded_languages = set()
 _spellers = {}
@@ -203,6 +190,98 @@ def _log(message):
         pass
 
 
+def _language_locales(code):
+    return (
+        (Locale(code, "", ""),)
+        + tuple(Locale(code, region, "") for region in _LANGUAGE_REGIONS.get(code, ()))
+        + _TAG_LOCALES.get(code, ())
+    )
+
+
+def _refresh_languages():
+    """Find out again which languages can be offered."""
+    global _languages, _locales, _spell_locales
+    with _lock:
+        _languages = tuple(code for code in _store.codes() if code not in _broken)
+        _locales = tuple(
+            locale for code in _languages for locale in _language_locales(code))
+        _spell_locales = tuple(
+            locale for code in _languages if code in _SPELLER_LANGUAGE_CODES
+            for locale in _language_locales(code))
+
+
+def _find_user_packs(ctx):
+    """Look for the downloaded packs, the first time that there is a context."""
+    if _store.user_root is not None:
+        return
+    try:
+        substitution = ctx.ServiceManager.createInstanceWithContext(
+            "com.sun.star.util.PathSubstitution", ctx)
+        user = uno.fileUrlToSystemPath(
+            substitution.substituteVariables("$(user)", True))
+    except Exception:
+        _log("cannot find the user profile:\n" + traceback.format_exc())
+        return
+    _store.user_root = os.path.join(user, "liblanguage")
+    _refresh_languages()
+
+
+def _forget_engine():
+    """Load everything again. The old engine lives while a speller is in use."""
+    global _engine
+    with _lock:
+        _engine = None
+        _loaded_languages.clear()
+        _spellers.clear()
+        _match_cache.clear()
+        _suggest_cache.clear()
+
+
+def _configure(manager, code, installed):
+    """Select this extension for the locales of *code*, or deselect it.
+
+    Like LibreOffice does with a new extension, it goes after the checkers that
+    the user already has for the language.
+    """
+    services = [(SERVICE_NAME, IMPL_NAME)]
+    if code in _SPELLER_LANGUAGE_CODES:
+        services.append((SERVICE_NAME_SPELL, IMPL_NAME_SPELL))
+    for service, implementation in services:
+        for locale in _language_locales(code):
+            current = tuple(manager.getConfiguredServices(service, locale))
+            if not installed:
+                wanted = tuple(name for name in current if name != implementation)
+            elif implementation in current:
+                wanted = current
+            else:
+                wanted = current + (implementation,)
+            if wanted != current:
+                manager.setConfiguredServices(service, locale, wanted)
+
+
+def _language_changed(ctx, code, installed):
+    """Use a pack that was just downloaded, or stop using a deleted one."""
+    manager = ctx.ServiceManager.createInstanceWithContext(
+        "com.sun.star.linguistic2.LinguServiceManager", ctx)
+    # LibreOffice only saves the choice for the locales that it knows a checker
+    # for, so a language is deselected before it disappears and selected after
+    # it appears.
+    if not installed:
+        _configure(manager, code, False)
+    with _lock:
+        _broken.discard(code)
+        _forget_engine()
+        _refresh_languages()
+    try:
+        # What the extension manager calls when extensions change: LibreOffice
+        # asks again for the locales, which it otherwise does only at startup.
+        manager.modified(EventObject())
+    except Exception:
+        _log("cannot announce the new languages:\n" + traceback.format_exc())
+    if installed:
+        _configure(manager, code, True)
+
+
 def _tag_variant(locale):
     """Return (language, engine code) for a "qlt" locale, or None."""
     if (getattr(locale, "Language", "") or "").lower() != "qlt":
@@ -217,26 +296,21 @@ def _locale_language(locale):
 
 
 def _language_code(locale):
-    return _LANG_CODES.get(_locale_language(locale))
+    language = _locale_language(locale)
+    return language if language in _languages else None
 
 
 def _check_language_code(locale):
     """Return the engine language/variant code for *locale*."""
-    language = _locale_language(locale)
-    base = _LANG_CODES.get(language)
-    if not base:
+    language = _language_code(locale)
+    if not language:
         return None
     tagged = _tag_variant(locale)
     if tagged:
         return tagged[1]
     country = (getattr(locale, "Country", "") or "").upper()
     variant = _LANGUAGE_VARIANTS.get(language, {}).get(country)
-    return variant or base
-
-
-_SPELL_LOCALES = tuple(
-    locale for locale in _LOCALES if _language_code(locale) in _SPELLER_LANGUAGE_CODES
-)
+    return variant or language
 
 
 def _utf16_length(text):
@@ -262,9 +336,19 @@ def _get_engine(code):
     if _ll is None:
         raise RuntimeError("Python binding liblanguage.py was not found next to the extension")
     if _engine is None:
-        _engine = _ll.Engine(library_path=LIBRARY_PATH, data_root=DATA_ROOT)
+        _engine = _ll.Engine(library_path=LIBRARY_PATH)
     if code not in _loaded_languages:
-        _engine.load_language(code)
+        language = code.split("-", 1)[0]
+        try:
+            data_dir = _store.data_dir(language)
+            if data_dir is None:
+                raise RuntimeError("the data of %r was deleted" % language)
+            _engine.load_language(code, data_dir)
+        except Exception:
+            # Do not offer it any more, so that LibreOffice uses another checker.
+            _broken.add(language)
+            _refresh_languages()
+            raise
         _loaded_languages.add(code)
         try:
             for diagnostic in _engine.diagnostics(code):
@@ -489,6 +573,7 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
         # LibreOffice passes extra constructor arguments when instantiating an
         # XProofreader service; swallowing them prevents UNO stack corruption.
         self.ctx = ctx
+        _find_user_packs(ctx)
         self._state_path = _state_file_path(ctx)
         self._ignored_global, self._ignored_by_language = _load_ignored_state(
             self._state_path)
@@ -516,7 +601,7 @@ class LlProofreader(unohelper.Base, XProofreader, XServiceInfo, XServiceName, XS
         return _language_code(locale) is not None
 
     def getLocales(self):
-        return _LOCALES
+        return _locales
 
     # --- XProofreader -----------------------------------------------------
     def isSpellChecker(self):
@@ -793,6 +878,7 @@ class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, 
 
     def __init__(self, ctx, *args):
         self.ctx = ctx
+        _find_user_packs(ctx)
 
     # --- XServiceInfo -----------------------------------------------------
     def getImplementationName(self):
@@ -814,7 +900,7 @@ class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, 
 
     # --- XSupportedLocales (inherited by XSpellChecker) -------------------
     def getLocales(self):
-        return _SPELL_LOCALES
+        return _spell_locales
 
     def hasLocale(self, locale):
         return _language_code(locale) in _SPELLER_LANGUAGE_CODES
@@ -857,6 +943,20 @@ class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, 
             return None
 
 
+class LlOptions(ll_options.LlOptionsHandler):
+    """The options page, connected to the engine of this module."""
+
+    def __init__(self, ctx, *args):
+        super().__init__(ctx, *args)
+        _find_user_packs(ctx)
+        if ll_options.LlOptionsHandler.manager is None:
+            ll_options.LlOptionsHandler.manager = ll_options.Manager(
+                lambda: _store,
+                lambda code, installed: _language_changed(ctx, code, installed), _log)
+
+
+_refresh_languages()
+
 g_ImplementationHelper = unohelper.ImplementationHelper()
 g_ImplementationHelper.addImplementation(
     LlProofreader,
@@ -867,4 +967,9 @@ g_ImplementationHelper.addImplementation(
     LlSpellChecker,
     IMPL_NAME_SPELL,
     (SERVICE_NAME_SPELL,),
+)
+g_ImplementationHelper.addImplementation(
+    LlOptions,
+    ll_options.IMPL_NAME_OPTIONS,
+    (ll_options.IMPL_NAME_OPTIONS,),
 )

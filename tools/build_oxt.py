@@ -4,6 +4,8 @@
 Collects the UNO component, its configuration, the Python ctypes binding, the
 native shared library and the language data from the sibling liblanguage
 checkout, then writes a ZIP archive understood by unopkg / Extension Manager.
+With --lite the package has no language data: the user downloads the languages
+from the options page (see extension/languages.json).
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -224,8 +227,21 @@ def stage_language_data(liblanguage_root: Path, native: Path, code: str,
     return True
 
 
+def check_catalog(binding: Path, lite: bool) -> None:
+    """The packs of languages.json must be those of the packaged liblanguage."""
+    catalog = json.loads((EXTENSION_DIR / "languages.json").read_text(encoding="utf-8"))
+    match = re.search(r'^__version__ = "([^"]+)"', binding.read_text(encoding="utf-8"), re.M)
+    version = f"v{match.group(1)}" if match else "unknown"
+    if catalog["release"] != version:
+        message = (f"extension/languages.json is for liblanguage {catalog['release']}, "
+                   f"not {version}; run tools/update_catalog.py")
+        if lite:
+            raise SystemExit(message)
+        print(f"warning: {message}", file=sys.stderr)
+
+
 def stage(liblanguage_root: Path, stage_dir: Path,
-          data_root: Path | None = None) -> None:
+          data_root: Path | None = None, lite: bool = False) -> None:
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True)
@@ -240,6 +256,7 @@ def stage(liblanguage_root: Path, stage_dir: Path,
     binding = liblanguage_root / BINDING_FILE
     if not binding.is_file():
         raise SystemExit(f"missing Python binding: {binding}")
+    check_catalog(binding, lite)
     shutil.copy2(binding, stage_dir / "liblanguage.py")
 
     native = (liblanguage_root / NATIVE_LIBRARY).resolve()
@@ -260,6 +277,16 @@ def stage(liblanguage_root: Path, stage_dir: Path,
     if liblanguage_license.is_file():
         shutil.copy2(liblanguage_license, stage_dir / "LICENSE-liblanguage.txt")
 
+    if not lite:
+        stage_all_languages(liblanguage_root, native, stage_dir, data_root)
+
+    # Strip Python caches if present.
+    for cache in stage_dir.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+
+
+def stage_all_languages(liblanguage_root: Path, native: Path, stage_dir: Path,
+                        data_root: Path | None) -> None:
     data_root = resolve_data_root(liblanguage_root, data_root)
     data_dirs = discover_language_dirs(native, data_root)
     if not data_dirs:
@@ -274,10 +301,6 @@ def stage(liblanguage_root: Path, stage_dir: Path,
             copy_tree(data_root / lang, dest)
         else:
             print(f"bundled {lang} ({dest / 'language.llpack'})")
-
-    # Strip Python caches if present.
-    for cache in stage_dir.rglob("__pycache__"):
-        shutil.rmtree(cache, ignore_errors=True)
 
 
 def make_oxt(stage_dir: Path, out_path: Path) -> None:
@@ -302,16 +325,20 @@ def main(argv=None) -> int:
     parser.add_argument("--data-root", type=Path, default=None,
                         help="raw language data directory (default: liblanguage/data, "
                              "then sibling liblanguage-data/data)")
-    parser.add_argument("--out", type=Path,
-                        default=ROOT / "dist" / "liblanguage-libreoffice.oxt")
-    parser.add_argument("--stage-dir", type=Path,
-                        default=ROOT / "build" / "stage")
+    parser.add_argument("--lite", action="store_true",
+                        help="package no language data (default output: "
+                             "dist/liblanguage-libreoffice-lite.oxt)")
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--stage-dir", type=Path, default=None)
     args = parser.parse_args(argv)
+    suffix = "-lite" if args.lite else ""
+    args.out = args.out or ROOT / "dist" / f"liblanguage-libreoffice{suffix}.oxt"
+    args.stage_dir = args.stage_dir or ROOT / "build" / f"stage{suffix}"
 
     liblanguage_root = args.liblanguage.resolve()
     stage_dir = args.stage_dir.resolve()
     data_root = args.data_root.resolve() if args.data_root is not None else None
-    stage(liblanguage_root, stage_dir, data_root)
+    stage(liblanguage_root, stage_dir, data_root, args.lite)
     make_oxt(stage_dir, args.out.resolve())
     print(f"staged in {stage_dir}")
     print(f"wrote {args.out.resolve()} ({args.out.stat().st_size} bytes)")

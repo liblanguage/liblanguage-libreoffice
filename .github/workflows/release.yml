@@ -55,14 +55,23 @@ jobs:
           cmake --build .liblanguage/build
 
       - name: Build extension
-        run: python3 tools/build_oxt.py --liblanguage .liblanguage --data-root .data-repo/data
+        run: |
+          python3 tools/build_oxt.py --liblanguage .liblanguage --data-root .data-repo/data
+          python3 tools/build_oxt.py --lite --liblanguage .liblanguage
 
       - name: Test extension
-        run: python3 tests/run_uno_test.py
-
-      - name: Create checksum
         run: |
-          (cd dist && sha256sum liblanguage-libreoffice.oxt > liblanguage-libreoffice.oxt.sha256)
+          python3 tests/test_languages.py
+          python3 tests/run_uno_test.py
+          python3 tests/run_options_test.py
+          python3 tests/run_options_test.py --published
+
+      - name: Create checksums
+        run: |
+          cd dist
+          for name in liblanguage-libreoffice liblanguage-libreoffice-lite; do
+            sha256sum $name.oxt > $name.oxt.sha256
+          done
 
       - name: Publish GitHub release
         env:
@@ -70,4 +79,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "liblanguage-libreoffice $TAG" --generate-notes
-          gh release upload "$TAG" dist/liblanguage-libreoffice.oxt dist/liblanguage-libreoffice.oxt.sha256 --clobber
+          gh release upload "$TAG" dist/*.oxt dist/*.oxt.sha256 --clobber
