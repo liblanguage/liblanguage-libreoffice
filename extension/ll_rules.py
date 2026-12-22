@@ -6,8 +6,11 @@ There are three kinds of choices, kept in one JSON file for each user:
 - ignored: "Ignore rule" in the context menu of Writer, for one language or for
   all of them. LibreOffice forgets them when a document is checked again
   (resetIgnoreRules).
+- disabled categories: the options page, for each language. Also for the rules
+  that a new version adds to them.
 - disabled and enabled: the options page, for each language. "enabled" are
-  rules that liblanguage does not use unless asked.
+  rules that liblanguage does not use unless asked, or that are used although
+  their category is disabled.
 
 A choice is about a rule id, which can be a group of rules. Everything here is
 plain Python, without LibreOffice.
@@ -21,7 +24,7 @@ from collections import namedtuple
 
 # One entry of the options page. *default* tells if it is used when the user has
 # not chosen anything.
-Rule = namedtuple("Rule", "id name category default")
+Rule = namedtuple("Rule", "id name category category_id default")
 
 
 def base_id(rule_id):
@@ -40,14 +43,16 @@ def group_rules(infos):
     A group is used by default if some of its rules are. The spelling rules are
     left out: LibreOffice checks the words with a spell checker.
     """
-    names, categories, defaults = {}, {}, {}
+    names, categories, category_ids, defaults = {}, {}, {}, {}
     for info in infos:
         if info.is_spelling or info.unsupported:
             continue
         names.setdefault(info.id, info.name or info.id)
         categories.setdefault(info.id, info.category_name or info.category_id)
+        category_ids.setdefault(info.id, info.category_id or info.category_name or "")
         defaults[info.id] = defaults.get(info.id, False) or not _optional(info)
-    return [Rule(rid, names[rid], categories[rid], defaults[rid]) for rid in names]
+    return [Rule(rid, names[rid], categories[rid], category_ids[rid], defaults[rid])
+            for rid in names]
 
 
 def _clean(value):
@@ -66,6 +71,7 @@ class Settings:
         self._log = log
         self._ignored_everywhere = set()
         self._ignored = {}
+        self._categories = {}   # the disabled ones
         self._disabled = {}
         self._enabled = {}
         self._load()
@@ -82,6 +88,7 @@ class Settings:
             if isinstance(everywhere, list):
                 self._ignored_everywhere = {str(rule) for rule in everywhere if rule}
             self._ignored = _clean(data.get("languages"))
+            self._categories = _clean(data.get("disabled_categories"))
             self._disabled = _clean(data.get("disabled"))
             self._enabled = _clean(data.get("enabled"))
         except Exception as exc:
@@ -103,6 +110,7 @@ class Settings:
                     "version": 1,
                     "global": sorted(self._ignored_everywhere),
                     "languages": lists(self._ignored),
+                    "disabled_categories": lists(self._categories),
                     "disabled": lists(self._disabled),
                     "enabled": lists(self._enabled),
                 }, handle, ensure_ascii=False, indent=2)
@@ -137,31 +145,48 @@ class Settings:
         rules = group_rules(infos)
         known = {rule.id for rule in rules}
         others = {base_id(rule) for rule in self.ignored(language)} - known
-        return rules + [Rule(rid, rid, "", True) for rid in sorted(others) if rid]
+        return rules + [Rule(rid, rid, "", "", True) for rid in sorted(others) if rid]
+
+    def disabled_categories(self, language):
+        """The ids of the categories."""
+        return set(self._categories.get(language, ()))
+
+    def _is_expected(self, language, rule):
+        """Whether the rule is used if there is no choice about it."""
+        return rule.default and rule.category_id not in self._categories.get(language, ())
 
     def is_used(self, language, rule):
         if rule.id in self.ignored(language):
             return False
-        if rule.default:
+        if self._is_expected(language, rule):
             return rule.id not in self._disabled.get(language, ())
         return rule.id in self._enabled.get(language, ())
 
-    def choose(self, language, choices):
-        """Save *choices*, pairs of (Rule, whether to use it)."""
+    def choose(self, language, choices, categories=()):
+        """Save *choices*, pairs of (Rule, whether to use it).
+
+        *categories* are pairs of (category id, whether it is enabled). The rules
+        of a category that changes have to be in *choices*.
+        """
+        off = self._categories.setdefault(language, set())
+        for category, used in categories:
+            (off.discard if used else off.add)(category)
         disabled = self._disabled.setdefault(language, set())
         enabled = self._enabled.setdefault(language, set())
         for rule, used in choices:
+            expected = self._is_expected(language, rule)
+            (enabled if expected else disabled).discard(rule.id)   # says nothing
             if used == self.is_used(language, rule):
                 continue
             if used:
                 disabled.discard(rule.id)
-                if not rule.default:
+                if not expected:
                     enabled.add(rule.id)
                 for ignored in (self._ignored_everywhere, self._ignored.get(language, set())):
                     ignored -= {rid for rid in ignored if base_id(rid) == rule.id}
             else:
                 enabled.discard(rule.id)
-                if rule.default:
+                if expected:
                     disabled.add(rule.id)
         self._save()
 
@@ -174,10 +199,18 @@ class Settings:
         others are excluded.
         """
         exclude = set(self._disabled.get(language, ()))
-        enabled = self._enabled.get(language)
-        if not enabled:
+        enabled = self._enabled.get(language, ())
+        categories = self._categories.get(language, ())
+        optional = ()
+        if enabled or categories:
+            found = infos()
+            rules = group_rules(found)
+            exclude.update(rule.id for rule in rules
+                           if rule.category_id in categories and rule.id not in enabled)
+            optional = {rule.id for rule in rules if not rule.default and rule.id in enabled}
+        if not optional:
             return {"exclude_rules": sorted(exclude)} if exclude else {}
-        exclude.update(info.full_id for info in infos()
-                       if _optional(info) and info.id not in enabled)
+        exclude.update(info.full_id for info in found
+                       if _optional(info) and info.id not in optional)
         return {"exclude_rules": sorted(exclude),
                 "include_disabled": True, "include_picky": True}

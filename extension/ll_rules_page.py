@@ -27,6 +27,8 @@ _TEXTS = {
         "enable_all": "Enable all", "disable_all": "Disable all",
         "default_all": "Default for all",
         "count": "%d rules, %d enabled. Double-click a rule to enable or disable it.",
+        "category_off": "%d rules, %d enabled. The category is disabled: the rules "
+                        "that a new version adds to it will be too.",
         "selected": "%d rules selected.",
         "on": "enabled by default", "off": "disabled by default",
         "now_on": "enabled (disabled by default)",
@@ -44,6 +46,8 @@ _TEXTS = {
         "default_all": "Predeterminar todas",
         "count": "%d reglas, %d activadas. Haga doble clic en una regla para "
                  "activarla o desactivarla.",
+        "category_off": "%d reglas, %d activadas. La categoría está desactivada: "
+                        "también lo estarán las reglas que agregue una versión nueva.",
         "selected": "%d reglas seleccionadas.",
         "on": "activada de forma predeterminada",
         "off": "desactivada de forma predeterminada",
@@ -83,7 +87,9 @@ class RulesView:
       languages()                 engine codes, like "es" or "en-GB"
       preferred()                 the engine code to show first, or None
       rules(code)                 [(Rule, whether it is used)]
-      choose(language, choices)   saves {rule id: whether to use it}
+      disabled_categories(language)          category ids
+      choose(language, choices, categories)  saves {rule id: whether to use it} and
+                                             {category id: whether it is enabled}
     """
 
     def __init__(self, checker, control, texts, name, log):
@@ -95,6 +101,8 @@ class RulesView:
         self.codes = None      # languages of the control, None if never shown
         self.code = None
         self.pending = {}      # base language -> {rule id: whether to use it}
+        self.pending_categories = {}   # base language -> {category id: enabled}
+        self.off = set()       # ids of the disabled categories, saved
         self.rules = ()        # of the language
         self.used = {}         # rule id -> saved choice
         self.categories = ()   # names, in the order of the control after two others
@@ -138,9 +146,11 @@ class RulesView:
         self.code = code
         error = "" if code else self.texts["none"]
         found = ()
+        self.off = set()
         if code:
             try:
                 found = self.checker.rules(code)
+                self.off = self.checker.disabled_categories(self.language())
             except Exception:
                 self.log("rules of %r:\n%s" % (code, traceback.format_exc()))
                 error = self.texts["error"]
@@ -158,11 +168,36 @@ class RulesView:
     def category(self, rule):
         return _title(rule.category) or self.texts["other"]
 
+    def language(self):
+        return self.code.split("-", 1)[0]
+
     def choices(self):
-        return self.pending.setdefault(self.code.split("-", 1)[0], {}) if self.code else {}
+        return self.pending.setdefault(self.language(), {}) if self.code else {}
+
+    def category_choices(self):
+        return self.pending_categories.setdefault(self.language(), {}) if self.code else {}
 
     def is_used(self, rule):
-        return self.choices().get(rule.id, self.used[rule.id])
+        choices = self.choices()
+        if rule.id in choices:
+            return choices[rule.id]
+        enabled = self.category_choices().get(rule.category_id)
+        # A rule that the variant where the category was changed does not have.
+        return self.used[rule.id] if enabled is None else enabled and rule.default
+
+    def disabled_categories(self):
+        choices = self.category_choices()
+        return {category for category in self.off | set(choices)
+                if not choices.get(category, False)}
+
+    def whole_categories(self):
+        """The ids of the category of the list, if all of it is shown."""
+        position = self.position("category")
+        if position < 2 or self.model("search").Text.strip():
+            return set()
+        name = self.categories[position - 2]
+        return {rule.category_id for rule in self.rules
+                if rule.category_id and self.category(rule) == name}
 
     def image(self, rule):
         """The check box of a rule; LibreOffice does not scale the images."""
@@ -221,11 +256,13 @@ class RulesView:
         # Without a selection the buttons are for the whole list; it is too easy
         # to change all the rules of a language that way.
         allowed = bool(selected) or self.filtered()
-        self.model("enable").Enabled = allowed and any(
+        categories = set() if selected else self.whole_categories()
+        off = categories & self.disabled_categories()
+        self.model("enable").Enabled = bool(off) or allowed and any(
             not self.is_used(rule) for rule in targets)
-        self.model("disable").Enabled = allowed and any(
+        self.model("disable").Enabled = categories != off or allowed and any(
             self.is_used(rule) for rule in targets)
-        self.model("default").Enabled = any(
+        self.model("default").Enabled = bool(off) or any(
             self.is_used(rule) != rule.default for rule in targets)
         if len(selected) == 1:
             rule = selected[0]
@@ -238,16 +275,28 @@ class RulesView:
         elif selected:
             status = self.texts["selected"] % len(selected)
         else:
-            status = self.texts["count"] % (
+            whole_off = bool(categories) and categories == off
+            status = self.texts["category_off" if whole_off else "count"] % (
                 len(self.shown), sum(self.is_used(rule) for rule in self.shown))
         self.model("rules_status").Label = status
 
     # --- What the user does -----------------------------------------------
-    def change(self, wanted):
-        """Set the selected rules, or all of the list, to wanted(rule)."""
+    def change(self, wanted, categories=None):
+        """Set the selected rules, or all of the list, to wanted(rule).
+
+        Without a selection a whole category is also enabled or disabled
+        (*categories*), which decides about the rules that it does not have yet.
+        """
         positions = self.control("rules").getSelectedItemsPos()
         choices = self.choices()
-        for rule in self.selected() or self.shown:
+        selected = self.selected()
+        if not selected and categories is not None:
+            whole = self.whole_categories()
+            if categories and self.position("category") < 2 \
+                    and not self.model("search").Text.strip():
+                whole = self.disabled_categories()   # everything is shown
+            self.category_choices().update(dict.fromkeys(whole, categories))
+        for rule in selected or self.shown:
             choices[rule.id] = wanted(rule)
         # The rules stay in the list of changed rules, to be able to go back.
         model = self.model("rules")
@@ -264,13 +313,15 @@ class RulesView:
 
     def save(self):
         for language, choices in self.pending.items():
-            if choices:
-                self.checker.choose(language, choices)
+            categories = self.pending_categories.get(language, {})
+            if choices or categories:
+                self.checker.choose(language, choices, categories)
         self.reload()
 
     def reload(self):
         """Forget what was not saved."""
         self.pending.clear()
+        self.pending_categories.clear()
         self.show_language(self.code)
 
     def handle(self, method):
@@ -286,11 +337,11 @@ class RulesView:
             if self.selected():
                 self.change(lambda rule: not self.is_used(rule))
         elif method == "enable":
-            self.change(lambda rule: True)
+            self.change(lambda rule: True, True)
         elif method == "disable":
-            self.change(lambda rule: False)
+            self.change(lambda rule: False, False)
         elif method == "default":
-            self.change(lambda rule: rule.default)
+            self.change(lambda rule: rule.default, True)
         elif method == "ok":
             self.save()
         elif method == "back":

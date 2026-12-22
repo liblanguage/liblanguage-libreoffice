@@ -985,11 +985,20 @@ class _Checker:
             self._rules.setdefault(language, {}).update((rule.id, rule) for rule in rules)
             return [(rule, _settings.is_used(language, rule)) for rule in rules]
 
-    def choose(self, language, choices):
+    def disabled_categories(self, language):
+        with _lock:
+            return _settings.disabled_categories(language)
+
+    def choose(self, language, choices, categories):
         rules = self._rules.get(language, {})
+        choices = dict(choices)
+        for rule in rules.values():   # those that only another variant has
+            if rule.category_id in categories:
+                choices.setdefault(rule.id, categories[rule.category_id] and rule.default)
         with _lock:
             _settings.choose(language, [
-                (rules[rid], used) for rid, used in choices.items() if rid in rules])
+                (rules[rid], used) for rid, used in choices.items() if rid in rules],
+                categories.items())
             _check_options.clear()
             _match_cache.clear()
         _check_again()

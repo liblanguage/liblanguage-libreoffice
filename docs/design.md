@@ -574,8 +574,11 @@ The options page has two tabs, *Languages* and *Rules* (`ll_rules_page.py`).
   The variants of a language share the choices, but each one shows its rules.
 - The rules are not saved until LibreOffice sends `ok`; `back` (Reset) forgets
   the changes. Installing and removing languages does not wait for it.
-- `liblanguage_ignored_rules.json` has two more members, `disabled` and
-  `enabled`, with the ids of each language. They are separate from the ignored
+- *Disable all* with a whole category in the list disables the category, by its
+  id: also the rules that a new version adds to it. Its rules can be enabled one
+  by one. *Enable all* and *Default for all* enable the category again.
+- `liblanguage_ignored_rules.json` has three more members,
+  `disabled_categories`, `disabled` and `enabled`, with the ids of each language. They are separate from the ignored
   rules because LibreOffice calls `resetIgnoreRules()` when a document is
   checked again.
 - Disabled rules go in `exclude_rules`, so that they cannot hide the match of
@@ -718,9 +721,7 @@ Known limitations:
    language). LibreOffice handles personal/negative dictionaries and IgnoreAll
    through the dispatcher, but liblanguage's own add/ignore/prohibit mutations
    are not connected to LibreOffice dictionaries.
-2. **Options UI:** rules are chosen one by one, so a rule that a new version
-   adds to a category is used even if the user disabled the whole category.
-   Groups are one entry: the subrules that are off by default inside a group
+2. **Options UI:** groups are one entry: the subrules that are off by default inside a group
    that is on cannot be enabled.
 3. **Java rules:** generic native rules (`WHITESPACE_RULE`,
    `UPPERCASE_SENTENCE_START`, `DOUBLE_PUNCTUATION`, ...), English

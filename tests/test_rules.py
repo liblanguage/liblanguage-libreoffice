@@ -14,10 +14,10 @@ sys.path.insert(0, str(ROOT / "extension"))
 import ll_rules as ll  # noqa: E402
 
 
-def info(full_id, off=False, picky=False, spelling=False):
+def info(full_id, off=False, picky=False, spelling=False, category="CAT"):
     return SimpleNamespace(
         id=ll.base_id(full_id), full_id=full_id, name="name of " + full_id,
-        category_id="CAT", category_name="Category", default_off=off, picky=picky,
+        category_id=category, category_name="Category", default_off=off, picky=picky,
         is_spelling=spelling, unsupported=None)
 
 
@@ -82,7 +82,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(self.used(), {"MIXED"})
         self.assertEqual(self.used("en"), {"MIXED"})
         self.assertEqual(self.settings.rules("es", INFOS)[-1],
-                         ll.Rule("WORD_OF_A_LIST", "WORD_OF_A_LIST", "", True))
+                         ll.Rule("WORD_OF_A_LIST", "WORD_OF_A_LIST", "", "", True))
         self.choose(ON=True, WORD_OF_A_LIST=True)
         self.assertEqual(self.settings.ignored("es"), set())
         self.assertEqual(self.used(), {"ON", "MIXED"})
@@ -93,6 +93,38 @@ class SettingsTest(unittest.TestCase):
         self.choose(ON=False)
         self.settings.reset_ignored()
         self.assertIn("ON", self.used())
+
+    def test_category(self):
+        rules = ll.group_rules(INFOS)
+        self.settings.choose("es", [(rule, False) for rule in rules], [("CAT", False)])
+        self.settings = ll.Settings(self.path)
+        self.assertEqual(self.settings.disabled_categories("es"), {"CAT"})
+        # Rules of a new version: one in the category and one in another.
+        infos = INFOS + [info("NEW"), info("OTHER", category="CAT2")]
+        used = {rule.id for rule in self.settings.rules("es", infos)
+                if self.settings.is_used("es", rule)}
+        self.assertEqual(used, {"OTHER"})
+        excluded = self.settings.check_options("es", lambda: infos)
+        self.assertEqual(set(excluded), {"exclude_rules"})
+        self.assertIn("NEW", excluded["exclude_rules"])
+        self.assertNotIn("OTHER", excluded["exclude_rules"])
+        self.assertEqual(self.options("en"), {})
+
+        self.choose(MIXED=True)      # an exception, without its optional rule
+        self.assertEqual(self.used(), {"MIXED"})
+        self.assertEqual(self.options(), {"exclude_rules": ["OFF", "OFF2", "ON", "PICKY"]})
+        self.choose(OFF=True)
+        self.assertEqual(self.used(), {"MIXED", "OFF"})
+        self.assertEqual(self.options(), {
+            "exclude_rules": ["MIXED[2]", "OFF2", "ON", "PICKY"],
+            "include_disabled": True, "include_picky": True})
+
+        self.settings.choose("es", [(rule, rule.default) for rule in rules], [("CAT", True)])
+        self.assertEqual(self.used(), {"ON", "MIXED"})
+        self.assertEqual(self.options(), {})
+        # The exceptions were forgotten.
+        self.settings.choose("es", [], [("CAT", False)])
+        self.assertEqual(self.used(), set())
 
     def test_old_and_damaged_files(self):
         path = Path(self.path)

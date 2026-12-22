@@ -87,7 +87,8 @@ Python 3.14 / `libreoffice-pyuno`).
   style rules.
 - **Choice of rules:** the *Rules* tab of the options page lists the rules of each
   language, with a search and a filter by category, to disable them or to enable those that are off by
-  default. The choice is for all the variants of a language, and the open
+  default. A disabled category stays so for the rules that a new version adds.
+  The choice is for all the variants of a language, and the open
   documents are checked again when the dialog is accepted.
 - **Persistent ignored rules:** `ignoreRule()` and `resetIgnoreRules()` are
   supported and persisted per language/global in
