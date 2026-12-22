@@ -250,7 +250,7 @@ def test_local(lite, full, work):
         page.open_tab("languages_tab")
         check(page.enabled() == (False, True), "buttons with installed languages")
         check_spanish(ctx)
-        check(configured(ctx, GALICIAN) == (1, 0), "gl-ES: %r" % (configured(ctx, GALICIAN),))
+        check(configured(ctx, GALICIAN) == (1, 1), "gl-ES: %r" % (configured(ctx, GALICIAN),))
         check(len(proofreader.getLocales()) == 24, "locales after installing")
         print("install OK, used without restarting")
 

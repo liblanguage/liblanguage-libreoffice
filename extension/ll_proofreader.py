@@ -7,10 +7,8 @@ library through its ctypes bindings (liblanguage.py) bundled next to this
 module.  Each proofreading callback checks one sentence range with
 liblanguage's single-sentence entry point and reports UTF-16 based error spans
 relative to the whole paragraph.  The spell checker exposes liblanguage's
-bundled dictionaries for every language except Galician and Danish, which
-remain grammar-only
-because liblanguage's public speller API does not expose their Hunspell
-backend.
+bundled dictionaries.  German, Galician and Danish need libhunspell in the
+system; without it they are not offered for spelling.
 
 Supported languages are those with a language pack, either inside the extension
 under data/<code>/ (language.llpack bundles produced with ll-data) or downloaded into the user's profile from the options page
@@ -142,12 +140,6 @@ _TAG_VARIANTS = {
 _TAG_LOCALES = {"ca": (Locale("qlt", "ES", "ca-ES-valencia"),)}
 
 
-# Languages whose liblanguage public speller handle is available. Galician and
-# Danish use the internal optional Hunspell backend and have no public speller.
-_SPELLER_LANGUAGE_CODES = frozenset({
-    "es", "en", "it", "sk", "ro", "fr", "ast", "br", "pt", "de", "ca",
-})
-
 MAX_SUGGESTIONS = 10      # same cap as LibreOffice's built-in LanguageTool checker
 CACHE_SIZE = 200          # cached sentence parses (code, sentence) -> matches
 PROOFREADING_MARKUP = 2   # com.sun.star.text.TextMarkupType.PROOFREADING
@@ -172,6 +164,7 @@ _store = ll_languages.Store(
     DATA_ROOT, None, ll_languages.load_catalog(os.path.join(HERE, "languages.json")))
 _languages = ()          # languages with data, see _refresh_languages()
 _locales = ()
+_spell_languages = ()    # those of _languages with a speller
 _spell_locales = ()
 _broken = set()          # languages whose data could not be loaded
 _engine = None
@@ -204,17 +197,25 @@ def _language_locales(code):
     )
 
 
+def _has_speller(code):
+    """Whether *code* can be spell checked: some languages need libhunspell."""
+    try:
+        return _new_engine().has_speller(code)
+    except Exception:   # the library cannot be used, see _load_library()
+        return False
+
+
 def _refresh_languages():
     """Find out again which languages can be offered."""
-    global _languages, _locales, _spell_locales
+    global _languages, _locales, _spell_languages, _spell_locales
     with _lock:
         _languages = () if _engine_error else tuple(
             code for code in _store.codes() if code not in _broken)
         _locales = tuple(
             locale for code in _languages for locale in _language_locales(code))
+        _spell_languages = tuple(code for code in _languages if _has_speller(code))
         _spell_locales = tuple(
-            locale for code in _languages if code in _SPELLER_LANGUAGE_CODES
-            for locale in _language_locales(code))
+            locale for code in _spell_languages for locale in _language_locales(code))
 
 
 def _load_library():
@@ -274,7 +275,7 @@ def _configure(manager, code, installed):
     the user already has for the language.
     """
     services = [(SERVICE_NAME, IMPL_NAME)]
-    if code in _SPELLER_LANGUAGE_CODES:
+    if not installed or _has_speller(code):
         services.append((SERVICE_NAME_SPELL, IMPL_NAME_SPELL))
     for service, implementation in services:
         for locale in _language_locales(code):
@@ -905,7 +906,7 @@ class LlSpellChecker(unohelper.Base, XSpellChecker, XServiceInfo, XServiceName, 
         return _spell_locales
 
     def hasLocale(self, locale):
-        return _language_code(locale) in _SPELLER_LANGUAGE_CODES
+        return _language_code(locale) in _spell_languages
 
     def _speller_for(self, locale):
         if not self.hasLocale(locale):

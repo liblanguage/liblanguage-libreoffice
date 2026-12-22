@@ -24,12 +24,12 @@ Python 3.14 / `libreoffice-pyuno`).
   `XSupportedLocales` and uses the standard UNO proofreading interface.
 - **Native spell checker (`XSpellChecker`):** exposes liblanguage's bundled
   dictionaries through the standard UNO `SpellChecker` service for every
-  language except Galician and Danish (75 advertised locales). It shares the
+  language (80 advertised locales). It shares the
   same engine and loaded language packs as the grammar checker, handles
   elisions/hyphenated words and LibreOffice's temporary spelling properties,
   and lets the LibreOffice dispatcher apply personal/negative dictionaries and
-  IgnoreAll entries. Galician and Danish remain grammar-only because
-  liblanguage's public speller does not expose their internal Hunspell backend.
+  IgnoreAll entries. German, Galician and Danish need the system's
+  `libhunspell`; without it only their grammar is checked.
 - **Thirteen languages plus regional variants:** English (US/GB/AU/CA/NZ/ZA),
   Spanish, Galician, French, Italian, Portuguese (PT/BR/AO/MZ), German
   (DE/AT/CH), Catalan (and Valencian), Romanian, Danish, Slovak, Asturian and
@@ -189,7 +189,7 @@ The test installs that `.oxt` into a
 temporary LibreOffice profile, starts a private headless `soffice` instance
 with a UNO socket, and verifies:
 
-- component metadata, 80 proofreader locales and 75 native spellchecker
+- component metadata, 80 proofreader locales and 80 native spellchecker
   locales, plus `hasLocale()`;
 - native spellchecker validity, failure types, suggestions, `en-US`/`en-GB`
   variants, elisions/hyphenated compounds, temporary properties
@@ -277,11 +277,9 @@ menu and the native grammar dialog.
   and the LRU cache stores parsed sentences; typing in one sentence re-checks
   that sentence when Writer calls it, while the rest can stay cached. See
   `docs/design.md` for the benchmark and options.
-- **Spelling integration:** the native `XSpellChecker` covers every language
-  except Galician and Danish, whose spelling still relies on LibreOffice's
-  built-in Hunspell because liblanguage's public speller API does not expose
-  their optional Hunspell backend. German spelling needs the system's
-  `libhunspell`: without it the German checker accepts every word. LibreOffice
+- **Spelling integration:** the native `XSpellChecker` covers every language.
+  German, Galician and Danish need the system's `libhunspell`: without it their
+  spelling is not offered and LibreOffice uses its own checker. LibreOffice
   handles personal dictionaries, IgnoreAll and negative user dictionaries
   through its dispatcher. Spell validation is very fast (~0.003 ms per word in
   C); suggestion generation is heavier for French (tens to ~155 ms per unknown

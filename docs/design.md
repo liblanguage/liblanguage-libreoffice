@@ -404,17 +404,17 @@ first-token/POS rule index internally.
 It is discovered automatically by `LinguisticServiceManager` and advertised
 in *Tools > Options > Language Settings > Writing Aids*.
 
-- **Locales:** 75 locales covering the languages with public speller handles —
+- **Locales:** 80 locales covering the languages with public speller handles —
   Spanish (21 regions), English variants (9 regions with
   `en-GB`/`en-AU`/`en-CA`/`en-NZ`/`en-ZA` selecting the variant dictionary),
   French (6 regions), Italian (4), Slovak (1), Romanian (2), Asturian (1),
-  Breton (1), Portuguese (8), German (6) and Catalan (5), plus the plain base
+  Breton (1), Portuguese (8), German (6), Catalan (5), Galician (1) and Danish
+  (2), plus the plain base
   locales. Until v0.6.0 `en-GB`, `en-AU`, `en-CA`, `en-NZ` and `en-ZA` accepted
   every word, because the variant code was looked up in the list of base codes.
-  Galician and Danish are intentionally not advertised by the spellchecker
-  because liblanguage exposes their internal Hunspell speller only through the
-  private tokenizer/spelling layer (`ll_engine_get_speller` returns
-  `LL_ERROR_NOT_SUPPORTED`).
+  German, Galician and Danish need the system's `libhunspell`. Without it they
+  are not advertised (`Engine.has_speller()`), so that LibreOffice uses its own
+  checker; until v0.9.0 the German one accepted every word.
 - **Engine reuse:** the spellchecker shares the module-level engine,
   `Speller` handles and language packs with the grammar proofreader, so a
   language loaded for one service is reused by the other (with the same
@@ -600,8 +600,8 @@ a private headless `soffice` with a UNO socket, and checks:
 - **Component:** proofreader implementation name, service names, display
   name, `isSpellChecker() == False`, 80 advertised locales, `hasLocale()` for
   supported languages and rejection of an unsupported locale.
-- **Native spellchecker:** metadata and 75 advertised locales, rejection of
-  `gl`/`da`/unknown locales, `isValid`/`spell` agreement and failure types,
+- **Native spellchecker:** metadata and 80 advertised locales, rejection of
+  unknown locales, `isValid`/`spell` agreement and failure types,
   Spanish/English/French/Italian/Slovak/Romanian suggestions, `en-US` vs
   `en-GB` dictionaries, French/Italian elisions (`l'étudiant`, `c'est`,
   `l'uomo`), `IsSpellUpperCase`, `IsSpellWithDigits`,
@@ -710,10 +710,8 @@ after loading, but loading must not run concurrently with `ll_check`).
 
 Known limitations:
 
-1. **Spelling/coverage:** the native `XSpellChecker` covers every language
-   except Galician and Danish. Their spelling still relies on LibreOffice's
-   Hunspell because liblanguage's public speller does not expose its internal
-   optional Hunspell backend; `XSpellChecker` is not advertised for them. The
+1. **Spelling/coverage:** the native `XSpellChecker` covers every language,
+   but German, Galician and Danish only where `libhunspell` is installed. The
    grammar proofreader keeps `include_spelling=False` so single-word spelling
    is never duplicated; the native spellchecker loads the same full language
    pack as grammar checking (no speller-only lightweight loader yet), so using

@@ -125,6 +125,9 @@ NEW_LANGUAGE_WORDS = (
     (Locale("de", "CH", ""), ("Strasse",), "Straße", "Strasse"),
     (Locale("ca", "ES", ""), ("col·legi", "l'home", "menja-t'els"), "paraulla", "paraula"),
     (VALENCIAN, ("meua", "s'ho"), "paraulla", "paraula"),
+    # These and German need libhunspell.
+    (Locale("gl", "ES", ""), ("cidade", "garda-choivas"), "ortografia", "ortografía"),
+    (Locale("da", "DK", ""), ("København", "e-mail"), "ordbøgger", "ordbøger"),
 )
 
 
@@ -517,14 +520,13 @@ def test_spellchecker(ctx):
     for locale in (Locale("es", "ES", ""), Locale("es", "MX", ""),
                    Locale("en", "US", ""), Locale("en", "GB", ""),
                    Locale("fr", "FR", ""), Locale("it", "IT", ""),
-                   Locale("sk", "SK", ""), Locale("ro", "RO", "")):
+                   Locale("sk", "SK", ""), Locale("ro", "RO", ""),
+                   Locale("gl", "ES", ""), Locale("da", "DK", "")):
         check(checker.hasLocale(locale), "spellchecker missing locale %r" % (
             (locale.Language, locale.Country),))
-    check(not checker.hasLocale(Locale("gl", "ES", "")), "gl must not be a spell locale")
-    check(not checker.hasLocale(Locale("da", "DK", "")), "da must not be a spell locale")
     check(not checker.hasLocale(Locale("xx", "XX", "")), "xx must not be a spell locale")
     locales = {(l.Language, l.Country) for l in checker.getLocales()}
-    check(len(locales) == 75, "expected 75 spellchecker locales, got %d" % len(locales))
+    check(len(locales) == 80, "expected 80 spellchecker locales, got %d" % len(locales))
     for expected in (("es", ""), ("es", "ES"), ("es", "MX"),
                      ("en", ""), ("en", "US"), ("en", "GB"),
                      ("fr", ""), ("fr", "FR"), ("fr", "CA"),
