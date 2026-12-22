@@ -7,7 +7,7 @@ measured performance, known limitations and next steps.
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
 x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.3.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.8.0**.
+Extension **v0.8.1**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -97,9 +97,8 @@ Consequences:
 
 ### 1.4 Locales and language discovery
 
-`ll_proofreader.py` offers the languages with a pack: a `language.llpack` bundle
-(or raw `grammar.xml` when the build fell back to raw data) in `data/<code>/` of
-the extension, or a downloaded one in the profile (see 3.2). The build
+`ll_proofreader.py` offers the languages with a pack: a `language.llpack` bundle in `data/<code>/` of the
+extension, or a downloaded one in the profile (see 3.2). The build
 script only packages packs that the compiled native library can actually load
 (`ll_engine_load_language` probe), so a work-in-progress data directory in the
 liblanguage tree is never advertised.
@@ -461,10 +460,15 @@ in *Tools > Options > Language Settings > Writing Aids*.
   would try to load it as a Python extension module because `liblanguage.py`
   sits in the same directory. `Engine(library_path=..., data_root=...)`
   receives explicit paths inside the extracted extension.
-- **Dynamic dependencies:** `liblanguage.so` links against `libpcre2-8`,
-  `libxml2`, `libz`, `liblzma` and libc (common on Linux desktops). For wider
-  distribution, document these or build liblanguage with static PCRE2/libxml2
-  to reduce external dependencies.
+- **Dynamic dependencies:** the packaged library needs `libpcre2-8.so.0`,
+  `libz.so.1` and glibc 2.34 or newer. It is not the one of `build/`: versions
+  0.7.0 and 0.8.0 were linked with the libxml2 of the CI system
+  (`libxml2.so.16`) and did not work where it is `libxml2.so.2`.
+  `tools/build_native.sh` builds it in Ubuntu 22.04 with `-DLL_USE_XML=OFF`,
+  `build_oxt.py` rejects a library that needs libxml2, and
+  `tests/check_distributions.sh` uses the result in other distributions.
+- **Library that cannot be loaded:** no language is offered, so that LibreOffice
+  uses other checkers, and the options page shows the reason.
 - **Cross-platform:** `tools/build_oxt.py` currently assumes `.so`; Windows
   (`.dll`) and macOS (`.dylib`) require platform builds and platform metadata
   in `description.xml`/manifest. The Python code and binding are portable.
@@ -485,8 +489,6 @@ in *Tools > Options > Language Settings > Writing Aids*.
   each bundle so they are visible in the extracted extension. The build
   places `LICENSE` (extension code, LGPL-2.1-or-later),
   `LICENSE-liblanguage.txt` and `THIRD_PARTY_NOTICES.md` at the extension root.
-  If `ll-data` (or optional zlib) is unavailable, the build falls back to
-  copying the raw language directory.
 
   | Pack | Raw data | Stored `.llpack` | Notes |
   |---|---:|---:|---|

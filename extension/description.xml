@@ -3,7 +3,7 @@
              xmlns:l="http://libreoffice.org/extensions/description/2011"
              xmlns:xlink="http://www.w3.org/1999/xlink">
     <identifier value="org.liblanguage.libreoffice"/>
-    <version value="0.8.0"/>
+    <version value="0.8.1"/>
     <display-name>
         <name lang="en">Offline Grammar Checker</name>
         <name lang="es">Corrector gramatical sin conexión</name>

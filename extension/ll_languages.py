@@ -116,10 +116,7 @@ class Store:
 
     def _included_dir(self, code):
         path = os.path.join(self.included_root, code)
-        if any(os.path.isfile(os.path.join(path, name))
-               for name in (PACK_NAME, "grammar.xml")):
-            return path
-        return None
+        return path if os.path.isfile(os.path.join(path, PACK_NAME)) else None
 
     def _user_pack(self, code):
         if not self.user_root:

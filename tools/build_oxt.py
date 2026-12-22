@@ -29,7 +29,10 @@ EXTENSION_DIR = ROOT / "extension"
 # ctypes module liblanguage.py from the same directory and would otherwise
 # mistake the C library for a Python extension module.
 BINDING_FILE = Path("bindings/python/liblanguage.py")
-NATIVE_LIBRARY = Path("build/liblanguage.so")  # symlink; resolve to current SOVERSION
+BUILD_LIBRARY = Path("build/liblanguage.so")  # reads the raw data; not packaged
+# The packaged library is built with -DLL_USE_XML=OFF: it only reads language
+# packs, and libxml2 has a different soname in each distribution.
+NATIVE_LIBRARY = Path("build-packs/liblanguage.so")  # symlink; resolved
 LL_DATA_TOOL = Path("build/ll-data")
 
 # Metadata embedded in each language.llpack manifest (license texts are also
@@ -173,12 +176,6 @@ def discover_language_dirs(library_path: Path, data_root: Path) -> list[str]:
     return selected
 
 
-def copy_tree(src: Path, dst: Path) -> None:
-    if dst.exists():
-        shutil.rmtree(dst)
-    shutil.copytree(src, dst)
-
-
 def copy_license_files(src_dir: Path, dst_dir: Path) -> None:
     """Keep upstream license/notice texts visible beside the binary bundle."""
     prefixes = ("LICENSE", "NOTICE", "COPYING", "LICENCES")
@@ -190,17 +187,13 @@ def copy_license_files(src_dir: Path, dst_dir: Path) -> None:
 
 
 def stage_language_data(liblanguage_root: Path, native: Path, code: str,
-                        data_root: Path, dest_dir: Path) -> bool:
-    """Stage one language as a compressed .llpack bundle when ll-data works.
-
-    Returns True if a bundle was written, False if the caller should fall back
-    to copying the raw data directory.
-    """
+                        data_root: Path, dest_dir: Path) -> None:
+    """Stage one language as an .llpack bundle that *native* can load."""
     src_dir = data_root / code
     dest_dir.mkdir(parents=True, exist_ok=True)
     ll_data = liblanguage_root / LL_DATA_TOOL
     if not ll_data.is_file():
-        return False
+        raise SystemExit(f"missing {ll_data} (build liblanguage first)")
     bundle = dest_dir / "language.llpack"
     license_text, provenance, source = BUNDLE_METADATA.get(code, _DEFAULT_BUNDLE_METADATA)
     # The .oxt is already a deflate-compressed ZIP, so store the bundle
@@ -214,17 +207,10 @@ def stage_language_data(liblanguage_root: Path, native: Path, code: str,
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        print(f"ll-data bundle failed for {code!r}: {result.stderr.strip()}; "
-              "using raw data", file=sys.stderr)
-        shutil.rmtree(dest_dir, ignore_errors=True)
-        return False
+        raise SystemExit(f"ll-data bundle failed for {code!r}: {result.stderr.strip()}")
     copy_license_files(src_dir, dest_dir)
     if not library_can_load(native, code, dest_dir):
-        print(f"bundle for {code!r} could not be loaded; using raw data",
-              file=sys.stderr)
-        shutil.rmtree(dest_dir, ignore_errors=True)
-        return False
-    return True
+        raise SystemExit(f"the bundle for {code!r} could not be loaded")
 
 
 def check_catalog(binding: Path, lite: bool) -> None:
@@ -263,8 +249,10 @@ def stage(liblanguage_root: Path, stage_dir: Path,
     if not native.is_file():
         raise SystemExit(
             f"missing native library: {liblanguage_root / NATIVE_LIBRARY} "
-            "(build liblanguage first with CMake)"
+            "(build liblanguage with -B build-packs -DLL_USE_XML=OFF)"
         )
+    if b"libxml2.so" in native.read_bytes():
+        raise SystemExit(f"{native} depends on libxml2; build it with -DLL_USE_XML=OFF")
     shutil.copy2(native, stage_dir / "liblanguage_native.so")
 
     # Licensing / third-party notices at the extension root.
@@ -288,7 +276,10 @@ def stage(liblanguage_root: Path, stage_dir: Path,
 def stage_all_languages(liblanguage_root: Path, native: Path, stage_dir: Path,
                         data_root: Path | None) -> None:
     data_root = resolve_data_root(liblanguage_root, data_root)
-    data_dirs = discover_language_dirs(native, data_root)
+    builder = (liblanguage_root / BUILD_LIBRARY).resolve()
+    if not builder.is_file():
+        raise SystemExit(f"missing {liblanguage_root / BUILD_LIBRARY} (build liblanguage first)")
+    data_dirs = discover_language_dirs(builder, data_root)
     if not data_dirs:
         raise SystemExit(f"no usable language packs found under {data_root}")
     for code in data_dirs:
@@ -297,10 +288,8 @@ def stage_all_languages(liblanguage_root: Path, native: Path, stage_dir: Path,
     data_dst.mkdir()
     for lang in data_dirs:
         dest = data_dst / lang
-        if not stage_language_data(liblanguage_root, native, lang, data_root, dest):
-            copy_tree(data_root / lang, dest)
-        else:
-            print(f"bundled {lang} ({dest / 'language.llpack'})")
+        stage_language_data(liblanguage_root, native, lang, data_root, dest)
+        print(f"bundled {lang} ({dest / 'language.llpack'})")
 
 
 def make_oxt(stage_dir: Path, out_path: Path) -> None:

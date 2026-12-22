@@ -13,8 +13,7 @@ because liblanguage's public speller API does not expose their Hunspell
 backend.
 
 Supported languages are those with a language pack, either inside the extension
-under data/<code>/ (language.llpack bundles produced with ll-data, or raw
-grammar.xml data) or downloaded into the user's profile from the options page
+under data/<code>/ (language.llpack bundles produced with ll-data) or downloaded into the user's profile from the options page
 (ll_languages.py, ll_options.py).  There are packs for English, Portuguese, German and Catalan with their
 regional variants, Spanish, Galician, French, Italian, Romanian, Danish, Slovak,
 Asturian and Breton.  Errors are coloured via the
@@ -172,6 +171,7 @@ _locales = ()
 _spell_locales = ()
 _broken = set()          # languages whose data could not be loaded
 _engine = None
+_engine_error = ""       # why the native library could not be loaded
 _loaded_languages = set()
 _spellers = {}
 _match_cache: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()
@@ -202,7 +202,8 @@ def _refresh_languages():
     """Find out again which languages can be offered."""
     global _languages, _locales, _spell_locales
     with _lock:
-        _languages = tuple(code for code in _store.codes() if code not in _broken)
+        _languages = () if _engine_error else tuple(
+            code for code in _store.codes() if code not in _broken)
         _locales = tuple(
             locale for code in _languages for locale in _language_locales(code))
         _spell_locales = tuple(
@@ -210,10 +211,32 @@ def _refresh_languages():
             for locale in _language_locales(code))
 
 
+def _load_library():
+    """Load the native library; without it no language can be offered."""
+    global _engine_error
+    with _lock:
+        try:
+            _new_engine()
+        except Exception as exc:
+            _engine_error = str(exc)
+            _log("the native library cannot be used:\n" + traceback.format_exc())
+            _refresh_languages()
+
+
+def _new_engine():
+    global _engine
+    if _ll is None:
+        raise RuntimeError("Python binding liblanguage.py was not found next to the extension")
+    if _engine is None:
+        _engine = _ll.Engine(library_path=LIBRARY_PATH)
+    return _engine
+
+
 def _find_user_packs(ctx):
     """Look for the downloaded packs, the first time that there is a context."""
     if _store.user_root is not None:
         return
+    _load_library()
     try:
         substitution = ctx.ServiceManager.createInstanceWithContext(
             "com.sun.star.util.PathSubstitution", ctx)
@@ -337,11 +360,7 @@ def _offset_tables(text):
 
 def _get_engine(code):
     """Return the shared liblanguage Engine with *code* loaded (locked)."""
-    global _engine
-    if _ll is None:
-        raise RuntimeError("Python binding liblanguage.py was not found next to the extension")
-    if _engine is None:
-        _engine = _ll.Engine(library_path=LIBRARY_PATH)
+    _new_engine()
     if code not in _loaded_languages:
         language = code.split("-", 1)[0]
         try:
@@ -957,7 +976,8 @@ class LlOptions(ll_options.LlOptionsHandler):
         if ll_options.LlOptionsHandler.manager is None:
             ll_options.LlOptionsHandler.manager = ll_options.Manager(
                 lambda: _store,
-                lambda code, installed: _language_changed(ctx, code, installed), _log)
+                lambda code, installed: _language_changed(ctx, code, installed), _log,
+                _engine_error)
 
 
 _refresh_languages()

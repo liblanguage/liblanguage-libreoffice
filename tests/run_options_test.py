@@ -314,6 +314,31 @@ def test_included(full, work):
     print("complete package OK")
 
 
+def test_broken_library(full, work):
+    """Nothing is offered if the native library cannot be loaded."""
+    oxt = work / "broken.oxt"
+    with zipfile.ZipFile(full) as source, zipfile.ZipFile(oxt, "w") as target:
+        for item in source.infolist():
+            if item.filename.startswith("data/") and "/es/" not in item.filename:
+                continue
+            broken = item.filename == "liblanguage_native.so"
+            target.writestr(item, b"not a library" if broken else source.read(item))
+    profile = work / "profile-broken"
+    profile.mkdir()
+    install_extension(oxt, profile)
+    with office(profile) as ctx:
+        for name in (IMPL_NAME, IMPL_NAME_SPELL):
+            service = ctx.ServiceManager.createInstanceWithContext(name, ctx)
+            check(service.getLocales() == () and not service.hasLocale(SPANISH),
+                  "%s offers languages without a library" % name)
+        check(configured(ctx, SPANISH) == (0, 0), "configured without a library")
+        page = Page(ctx)
+        check(page.status().startswith("The checker does not work on this computer"),
+              "status without a library: %r" % page.status())
+        page.close()
+    print("broken library OK")
+
+
 def test_published(lite, work):
     profile = work / "profile"
     profile.mkdir()
@@ -347,6 +372,7 @@ def main(argv=None):
         else:
             test_local(args.lite_oxt.resolve(), args.oxt.resolve(), work)
             test_included(args.oxt.resolve(), work)
+            test_broken_library(args.oxt.resolve(), work)
         print("ALL TESTS PASSED")
         return 0
     finally:

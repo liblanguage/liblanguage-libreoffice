@@ -15,7 +15,7 @@ native spelling/grammar dialog.
 
 The project lives in its own repository, next to the `liblanguage` checkout.
 
-**Status:** v0.8.0, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
+**Status:** v0.8.1, validated on LibreOffice 26.2.7.3 (Fedora 44, x86_64,
 Python 3.14 / `libreoffice-pyuno`).
 
 ## Features
@@ -63,8 +63,7 @@ Python 3.14 / `libreoffice-pyuno`).
   disambiguation packs, dictionaries, OpenNLP models, SRX, wordlists,
   embedded licenses and a `manifest.json` with language/license/provenance/
   source). Upstream `LICENSE-*`/`NOTICE-*` files are also kept beside each
-  bundle in the `.oxt`; if `ll-data` is unavailable the build falls back to
-  copying raw data.
+  bundle in the `.oxt`.
 - **Sentence-scoped checks:** each Writer callback checks only the current
   sentence slice (`ll_check_sentence`), returns errors relative to the whole
   paragraph and reports the sentence end / next sentence start. This honours
@@ -108,11 +107,13 @@ Python 3.14 / `libreoffice-pyuno`).
 | `extension/ll_languages.py` | Language packs: catalog, download, verification and removal (no UNO) |
 | `extension/ll_options.py`, `extension/dialogs/`, `extension/OptionsDialog.xcu` | Options page to install and remove languages |
 | `extension/languages.json` | Size and SHA-256 of each published language pack (written by `tools/update_catalog.py`) |
-| `extension/description.xml` | Extension metadata (v0.8.0) |
+| `extension/description.xml` | Extension metadata (v0.8.1) |
 | `extension/Linguistic.xcu` | `GrammarCheckers` registration (Lightproof/Grammalecte convention) |
 | `extension/description-*.txt` | Text shown by the extension manager |
 | `tools/build_oxt.py` | Packages the extension into an `.oxt` using the `liblanguage` tree and raw language data |
 | `tools/update_catalog.py` | Updates `languages.json` from a liblanguage release |
+| `tools/build_native.sh` | Builds the packaged library so that it works in other distributions (Docker) |
+| `tests/check_distributions.sh` | Checks a sentence with a built `.oxt` in Ubuntu 22.04, Debian 12 and Fedora 44 (Docker) |
 | `tests/test_languages.py` | Unit tests of the downloads, against a local server |
 | `tests/run_options_test.py` | Headless end-to-end test of the options page and the lite package |
 | `tests/run_uno_test.py` | Headless end-to-end test with an isolated LibreOffice profile |
@@ -126,7 +127,11 @@ Python 3.14 / `libreoffice-pyuno`).
 
 - The [liblanguage](https://github.com/liblanguage/liblanguage) checkout
   (pinned for CI/releases to tag `v0.3.0`) built in `../liblanguage`, with
-  `build/liblanguage.so`, `bindings/python/liblanguage.py` and `build/ll-data`.
+  `build/liblanguage.so`, `bindings/python/liblanguage.py` and `build/ll-data`,
+  and also the library that is packaged, `build-packs/liblanguage.so`. It is
+  built without libxml2 (`-DLL_USE_XML=OFF`), either with
+  `tools/build_native.sh ../liblanguage` (Docker; the result works in other
+  distributions) or, to use it only on the same computer, with CMake.
 - Raw language data from
   [liblanguage-data](https://github.com/liblanguage/liblanguage-data) (pinned
   tag `data-2026.12.1-lt68`), either fetched into `../liblanguage/data` with
@@ -136,24 +141,26 @@ Python 3.14 / `libreoffice-pyuno`).
 - LibreOffice with Python UNO support (on Fedora: `libreoffice-pyuno`; on
   Ubuntu/Debian: `libreoffice-writer` and `python3-uno`; `soffice`, `unopkg`
   and a Python 3 with `uno` available).
-- Runtime libraries used by the native liblanguage library: PCRE2
-  (`libpcre2-8`) and libxml2 (plus their usual dependencies); build
-  dependencies: CMake, Ninja, pkg-config, zlib and Python 3.
+- Runtime libraries used by the packaged library: glibc 2.34 or newer, PCRE2
+  (`libpcre2-8`) and zlib. Build dependencies: CMake, Ninja, pkg-config,
+  libxml2, zlib and Python 3.
 
 ## Build and test
 
 ```console
 cd ~/Proyectos/liblanguage/liblanguage-libreoffice
+tools/build_native.sh ../liblanguage
 python3 tools/build_oxt.py
 python3 tools/build_oxt.py --lite
 python3 tests/test_languages.py
 python3 tests/run_uno_test.py
 python3 tests/run_options_test.py
 python3 tests/run_options_test.py --published   # downloads a language from GitHub
+tests/check_distributions.sh
 ```
 
 `tools/build_oxt.py` stages the extension, copies the Python binding and the
-native library (current `build/liblanguage.so`), builds one
+native library (`build-packs/liblanguage.so`), builds one
 `language.llpack` bundle per loadable language with `ll-data bundle` (stored
 uncompressed inside the ZIP; the `.oxt` ZIP itself provides compression), and
 writes `dist/liblanguage-libreoffice.oxt`. Before bundling, it verifies each
@@ -188,7 +195,7 @@ Expected final line: `ALL TESTS PASSED`.
 ## Releases and CI
 
 Pushing a `v*` tag whose name matches `<version>` in
-`extension/description.xml` (for example `v0.8.0`) runs
+`extension/description.xml` (for example `v0.8.1`) runs
 `.github/workflows/release.yml`. The workflow:
 
 1. checks out `liblanguage/liblanguage` at `v0.3.0` and
@@ -235,7 +242,7 @@ menu and the native grammar dialog.
 ## Limitations
 
 - **Linux x86_64 only for now:** the build script packages the current
-  `build/liblanguage.so`. Windows/macOS need platform-specific native
+  `build-packs/liblanguage.so`. Windows/macOS need platform-specific native
   libraries and packaging; Flatpak/Snap require verifying the Python UNO
   provider and bundled native library.
 - **No options for rules yet:** ignored rules persist (`ignoreRule` state is saved),

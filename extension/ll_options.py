@@ -52,6 +52,7 @@ _TEXTS = {
         "damaged": "The file of %s was damaged and has been discarded. Try again.",
         "write": "%s could not be saved. Check the free disk space.",
         "remove_failed": "%s could not be removed.",
+        "error": "The checker does not work on this computer: %s",
         "decimal": ".",
     },
     "es": {
@@ -68,6 +69,7 @@ _TEXTS = {
         "damaged": "El archivo llegó dañado y se descartó: %s. Pruebe otra vez.",
         "write": "No se pudo guardar: %s. Revise el espacio libre en el disco.",
         "remove_failed": "No se pudo quitar: %s.",
+        "error": "El corrector no funciona en esta computadora: %s",
         "decimal": ",",
     },
 }
@@ -127,10 +129,11 @@ class Manager:
     removed (code, False), and *log* writes to the debug log.
     """
 
-    def __init__(self, store, changed, log):
+    def __init__(self, store, changed, log, error=""):
         self.store = store
         self.changed = changed
         self.log = log
+        self.error = error        # why nothing can be checked, or ""
         self.view = None
         self.current = None       # code that is being downloaded
         self.received = 0
@@ -293,6 +296,8 @@ class _View:
             status = self.texts[key]
             if about:
                 status %= ", ".join(self.name(code) for code in about)
+        elif manager.error:
+            status = self.texts["error"] % manager.error
         self.model("status").Label = status
 
 
