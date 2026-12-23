@@ -58,10 +58,10 @@ manifests).
 
 ## Other libraries
 
-These are dependencies of liblanguage (dynamic system libraries in the
-current Linux build; include their notices if bundling statically):
+These are dependencies of liblanguage (system libraries, unless noted):
 
-- **PCRE2** (`libpcre2-8`): BSD-style license.
+- **PCRE2** 10.49 (linked into `liblanguage_native.so`, with its sljit
+  compiler): BSD licenses; copy: `LICENSE-PCRE2.txt` in the `.oxt`.
 - **libxml2**: MIT license.
 - **zlib**: zlib license (optional, used for compressed `.llpack` bundles).
 - **utf8proc** (vendored in liblanguage): MIT license.

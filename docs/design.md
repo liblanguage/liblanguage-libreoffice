@@ -5,9 +5,9 @@ into Writer, the data mapping decisions, implementation alternatives,
 measured performance, known limitations and next steps.
 
 Validated environment: LibreOffice **26.2.7.3** (`620(Build:3)`, Fedora 44,
-x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.3.0
+x86_64), Python 3.14.10, `libreoffice-pyuno-26.2.7.3`, `liblanguage` 0.4.0
 (ABI version 1) with its Python binding `bindings/python/liblanguage.py`.
-Extension **v0.9.0**.
+Extension **v0.10.0**.
 
 ## 1. How LibreOffice integrates a grammar checker
 
@@ -414,7 +414,7 @@ in *Tools > Options > Language Settings > Writing Aids*.
   every word, because the variant code was looked up in the list of base codes.
   German, Galician and Danish need the system's `libhunspell`. Without it they
   are not advertised (`Engine.has_speller()`), so that LibreOffice uses its own
-  checker; until v0.9.0 the German one accepted every word.
+  checker; until v0.8.1 the German one accepted every word.
 - **Engine reuse:** the spellchecker shares the module-level engine,
   `Speller` handles and language packs with the grammar proofreader, so a
   language loaded for one service is reused by the other (with the same
@@ -460,13 +460,16 @@ in *Tools > Options > Language Settings > Writing Aids*.
   would try to load it as a Python extension module because `liblanguage.py`
   sits in the same directory. `Engine(library_path=..., data_root=...)`
   receives explicit paths inside the extracted extension.
-- **Dynamic dependencies:** the packaged library needs `libpcre2-8.so.0`,
-  `libz.so.1` and glibc 2.34 or newer. It is not the one of `build/`: versions
+- **Dynamic dependencies:** the packaged library needs `libz.so.1` and
+  glibc 2.34 or newer. PCRE2 10.49 is linked into it: up to version 0.8.1 it
+  used the one of the system, and with those of Ubuntu 22.04, Debian 12 and
+  Ubuntu 24.04 (10.39 to 10.42) English, French, Portuguese, German and Galician
+  did not load. It is not the one of `build/`: versions
   0.7.0 and 0.8.0 were linked with the libxml2 of the CI system
   (`libxml2.so.16`) and did not work where it is `libxml2.so.2`.
   `tools/build_native.sh` builds it in Ubuntu 22.04 with `-DLL_USE_XML=OFF`,
   `build_oxt.py` rejects a library that needs libxml2, and
-  `tests/check_distributions.sh` uses the result in other distributions.
+  `tests/check_distributions.sh` loads all the languages in other distributions.
 - **Library that cannot be loaded:** no language is offered, so that LibreOffice
   uses other checkers, and the options page shows the reason.
 - **Cross-platform:** `tools/build_oxt.py` currently assumes `.so`; Windows
@@ -739,7 +742,7 @@ Known limitations:
 6. **Platform/distribution:** Linux x86_64 build only; no Windows/macOS
    binaries and no Flatpak/Snap verification. GitHub Actions CI and a
    tag-driven release workflow (`.github/workflows/ci.yml` and `release.yml`,
-   pinned to `liblanguage/liblanguage@v0.3.0` and
+   pinned to `liblanguage/liblanguage@v0.4.0` and
    `liblanguage/liblanguage-data@data-2026.12.1-lt68`) build and test the
    extension and publish both `.oxt` packages + SHA-256 assets on `v*` tags. The extension
    code is LGPL-2.1-or-later (`LICENSE` and `THIRD_PARTY_NOTICES.md` are

@@ -254,6 +254,11 @@ def stage(liblanguage_root: Path, stage_dir: Path,
     if b"libxml2.so" in native.read_bytes():
         raise SystemExit(f"{native} depends on libxml2; build it with -DLL_USE_XML=OFF")
     shutil.copy2(native, stage_dir / "liblanguage_native.so")
+    if b"libpcre2-8.so" not in native.read_bytes():   # linked in by build_native.sh
+        notice = native.parent / "LICENSE-PCRE2.txt"
+        if not notice.is_file():
+            raise SystemExit(f"missing {notice}: run tools/build_native.sh again")
+        shutil.copy2(notice, stage_dir / notice.name)
 
     # Licensing / third-party notices at the extension root.
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):

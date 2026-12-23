@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write extension/languages.json from a published liblanguage release.
 
-    python3 tools/update_catalog.py v0.3.0
+    python3 tools/update_catalog.py v0.4.0
 
 The sizes and SHA-256 are those that GitHub computed for the release files.
 Run it when the pinned liblanguage release changes, and commit the result.
