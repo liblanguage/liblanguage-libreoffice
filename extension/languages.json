@@ -1,58 +1,58 @@
 {
-  "release": "v0.4.0",
-  "url": "https://github.com/liblanguage/liblanguage/releases/download/v0.4.0/",
+  "release": "v0.6.0",
+  "url": "https://github.com/liblanguage/liblanguage/releases/download/v0.6.0/",
   "languages": {
     "ast": {
-      "size": 948209,
-      "sha256": "2d879a54203a09fabc6856895add82ad55a676eb4e5474f1581957c495625dd3"
+      "size": 948210,
+      "sha256": "e378bb2886b15a585c81646e7077f1480b63851ef3acc13622eaba77bc3ee8b5"
     },
     "br": {
-      "size": 1915134,
-      "sha256": "64cfc96e79189f035a5e8304daf9c43358227451ee1ae271c7a19a1cee531a95"
+      "size": 1915136,
+      "sha256": "b01d598aad5536cd1875d1e9f545cea0d03995f73f70f5477e394eacc66ac0ef"
     },
     "ca": {
-      "size": 11930121,
-      "sha256": "67fef9818a11d3edef475f1ffd8aabc28507c706ac60a9cbe2df514114e44e8d"
+      "size": 11930130,
+      "sha256": "02fdd3290dc189d3b0a5ce6f32ca4b6149a95e5f4494785214729fa0756bdbb2"
     },
     "da": {
-      "size": 1313704,
-      "sha256": "aef90f9136f86be555cb977c5cabaf233cce78bf306a709e1fa290b60d9a88ee"
+      "size": 1313703,
+      "sha256": "476294e3062a285b6245298a7a9e92f802b51668fd5a1a4c87e6197ba12a267f"
     },
     "de": {
-      "size": 22025463,
-      "sha256": "51ca41d47a7cb3bbfef4bfbf79ee97a9526428065e995429639748face8bd6af"
+      "size": 22025469,
+      "sha256": "933db61d681d68ac87f56d1f420fd1d693518c21bd897b65327f1dabe723b789"
     },
     "en": {
-      "size": 15410681,
-      "sha256": "61bdfa8762ec8d5eec29a10c799f1bd1c9cb6208aa8967d8e799a90063ea62fb"
+      "size": 15410689,
+      "sha256": "0cd7636447c4eb9422b210c9b202257bb10ac620b8630656515373c72bbe0484"
     },
     "es": {
-      "size": 4238695,
-      "sha256": "effad99ec5170f4b47017c19d8ee612bf9342935d0df04bfacedb00da5d62d75"
+      "size": 4252096,
+      "sha256": "0ba5cd52cced293f8e171134cdcc87fdebf434b9635ee1b61294c9b71b374177"
     },
     "fr": {
-      "size": 3815337,
-      "sha256": "1c464090794698bbe2e489770ea3479bf3d2d49329118b80d5b5a2521e0f8e15"
+      "size": 3815344,
+      "sha256": "676b413cb4d30842ad40dc57c0d06cca114969f0b3ba484887ee68bde32d631f"
     },
     "gl": {
       "size": 4597589,
-      "sha256": "36e562cabd6a423dd85bfa11bb4a2b684c46cbb86a3299b35750da84e18c2c48"
+      "sha256": "bbae6d3b573b9755874bd5019585eb237a21a061d7cedbceb9197d1ba750de64"
     },
     "it": {
-      "size": 1070313,
-      "sha256": "803db663e84605557464fd679b40f785be895ed905d62748762873de91dd2d53"
+      "size": 1070316,
+      "sha256": "09ecff08dca4873aad9677216923db632259e330d9fff47c49fbd8078191be8a"
     },
     "pt": {
-      "size": 6402268,
-      "sha256": "6d7972457ff504bb01f10b27ca4708470d7d52ad37a29a44cae813a95bed5065"
+      "size": 6402284,
+      "sha256": "9ddec985bced82fc580dcc61eaa752b8a2d0e599e32d031ffefd3b3a34132263"
     },
     "ro": {
-      "size": 1654075,
-      "sha256": "daa4ba2994565f533e08ff532368821e44b46b04990041fe51039dee45cd4c5f"
+      "size": 1654079,
+      "sha256": "32a389dd30e3754af75d30af66b06dbda269b35917358ad40f7c03d33224ae9a"
     },
     "sk": {
-      "size": 2821177,
-      "sha256": "645145754f6fead69286233f22b753ce7f1c961466cd5125eeb8e27d344f4729"
+      "size": 2821178,
+      "sha256": "7d7d690a3e66d7bb660e1761b8917cb638fc9aa6adbc1979d7e6112b9cae9f11"
     }
   }
 }
